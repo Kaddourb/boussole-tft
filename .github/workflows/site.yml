@@ -30,6 +30,7 @@ jobs:
         run: python3 outils/actualiser.py
       - name: Garder une copie à chaque nouveau patch
         if: steps.maj.outputs.patch == 'true'
+        continue-on-error: true   # un souci ici ne doit pas bloquer la publication
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
