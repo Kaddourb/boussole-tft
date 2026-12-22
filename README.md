@@ -1,0 +1,11 @@
+# Boussole TFT
+
+Deux versions d'un petit outil d'aide au choix de compo sur Teamfight Tactics.
+Il ne lit pas le jeu : on entre ses unités à la main.
+
+- `site/` : les pages publiées (`1/` et `2/`)
+- `outils/` : collecte quotidienne des données et import depuis les versions locales
+- `.github/workflows/site.yml` : mise à jour et publication automatiques
+
+Sources : MetaTFT, TFTAcademy, OP.GG. Projet de fan, non affilié à Riot Games ni à ces sites.
+Teamfight Tactics et ses images appartiennent à Riot Games, Inc.
