@@ -14,6 +14,7 @@ porteurs d'objets, place) et on procède comme un joueur qui réfléchit :
 Une place moyenne plus basse est meilleure : un effet négatif est donc une bonne nouvelle.
 """
 import collections
+import itertools
 import math
 import multiprocessing
 import os
@@ -68,8 +69,52 @@ class Jeu:
             noms[units[u]["name"].split(" (")[0]].append(self.ui[u])
         self.doubles = [v for v in noms.values() if len(v) > 1]      # deux versions du même champion : une seule à la fois
 
+        self.cles, self.tot = {}, {}   # unité à débloquer -> [(unités qui comptent, combien il en faut)], en fin et en début de partie
+
     def compte(self, us):
         return collections.Counter(t for u in us for t in self.U[u]["traits"] if t not in self.solo)
+
+    def deblocages(self, plateaux, mini=1500):
+        """Ce qu'il faut avoir joué pour débloquer une unité : la condition cite des champions ou des traits,
+        les vrais plateaux où elle apparaît disent combien il en faut. Wukong n'est jamais vu sans Xayah."""
+        nom = lambda i: self.U[self.UL[i]]["name"].split(" (")[0]
+        mot = lambda n, s: re.search(r"(?<!\w)" + re.escape(n) + r"s?(?!\w)", s)
+        cite, out = {}, {}
+        for i, u in enumerate(self.UL):
+            s = self.U[u].get("unlock")
+            if not s:
+                continue
+            noms = frozenset(j for j in range(len(self.UL)) if nom(j) != nom(i) and mot(nom(j), s))
+            s = re.sub(r"sans (avoir )?.*$", "", s)              # « … sans avoir débloqué True Damage Akali »
+            traits = [k for k, t in enumerate(self.TL) if mot(self.T[t]["name"], s)]
+            trait = frozenset(int(j) for j in np.flatnonzero(self.M[:, traits].any(1)) if j != i) if traits else frozenset()
+            g = [q for q in (noms, trait) if q]
+            if g:
+                cite[i] = [(q, collections.Counter()) for q in g]
+        for us, n in plateaux:
+            b = {self.ui[u] for u in us}
+            for i in b & cite.keys():
+                for q, c in cite[i]:
+                    c[len(q & b)] += n
+        for i, l in cite.items():
+            r = []
+            for q, c in l:
+                z, a, m = sum(c.values()), 0, 0
+                for v in sorted(c):
+                    a += c[v]
+                    if a > .06 * z:
+                        m = v
+                        break
+                if z >= mini and m:
+                    r.append((q, m))
+            if r:
+                out[i] = r
+        return out
+
+    def bloquees(self, b, tot=False):
+        """Unités du plateau qu'on n'a pas pu débloquer avec les autres : [(unité, ce qui compte, combien il en manque)]"""
+        b, cles = {int(x) for x in b}, self.tot if tot else self.cles
+        return [(i, q, m - len(q & b)) for i in b & cles.keys() for q, m in cles[i] if len(q & b) < m]
 
 
 # -------------------------------------------------------------------- récolte
@@ -236,6 +281,7 @@ def quantile(cn, p):
 class Atelier:
     PAIRE = .2      # prudence, en places : coût d'une paire d'unités que les joueurs n'associent pas (réglé
                     # pour que les plateaux proposés ne soient pas surestimés face aux vraies parties)
+    BLOQUE = .25    # par unité manquante pour débloquer quelqu'un du plateau
     LIFT = .35      # une paire est « normale » si on la voit au moins 0,35 fois ce que le hasard donnerait
 
     def __init__(self, J, B, m, niveaux=NIVEAUX):
@@ -273,9 +319,10 @@ class Atelier:
                 self.reel[L, j].append((tuple(sorted(ii)), N, av, float(reste)))
                 for i, u, x in zip(ii, us, s):
                     por[j, i] += N * ho.get(u, 0)
-                    if i != j and ho.get(u, 0) < .3:
-                        st[L, j, i][0] += N
-                        st[L, j, i][1] += N * x
+                    if i != j:
+                        key = (L, j, i) if ho.get(u, 0) < .3 else (L, j, i, "o")
+                        st[key][0] += N
+                        st[key][1] += N * x
                 for a, v in q_.items():
                     C[L, j][a][v] += N
             for a, v in q_.items():
@@ -309,8 +356,10 @@ class Atelier:
             corps = [m_((L, "c", int(c), False), 1.8, 50) for c in J.cost]
             body = np.array([m_((L, i, False), corps[i], 300) for i in range(n)])
             hold = np.array([m_((L, i, True), m_((L, "c", int(J.cost[i]), True), 2, 50), 300) for i in range(n)])
-            self.etoile[L] = (body, hold, {j: np.array([m_((L, j, i), min(body[i], corps[i] + .15), 800) for i in range(n)])
-                                           for j in np.flatnonzero(self.nh > 0)})
+            # étoiles d'une unité À CÔTÉ de ce porteur : Draven est 3 étoiles avec Kai'Sa, jamais avec Twisted Fate
+            cote = {j: np.array([m_((L, j, i), min(body[i], corps[i] + .15), 800) for i in range(n)]) for j in np.flatnonzero(self.nh > 0)}
+            port = {j: np.array([hold[i] if i == j else m_((L, j, i, "o"), min(hold[i], max(s[i], corps[i]) + .1), 400) for i in range(n)]) for j, s in cote.items()}
+            self.etoile[L] = (body, hold, cote, port)
         # ---- paliers : chance d'atteindre le palier j avec c unités
         W = np.zeros((k, 14, 9))
         for t in J.TL:
@@ -356,24 +405,35 @@ class Atelier:
             if self.porte[i]:
                 self.PT[i] = np.einsum("tcj,tj->tc", W, np.array([[0] + [m.get("pt", u, t, j) for j in range(1, 9)] for t in J.TL]))
         self.interdit = (J.cost > 5) | (self.nu < 3000)
+        # 5 PO et unités à débloquer que ce porteur ne croise presque jamais : les supposer là serait compter sur un miracle
+        part, bloc = self.hol / np.maximum(self.nh, 1)[:, None], np.array([bool(U[u].get("unlock")) for u in J.UL])
+        lent = J.cost <= 3
+        self.rare = {j: (J.cost == 5) & (part[j] < (.25 if lent[j] else .04)) | bloc & (part[j] < .03) for j in range(n)}
 
     def ste(self, L, h):
+        """Étoiles habituelles des équipiers de h"""
         return self.etoile[L][2].get(h, self.etoile[L][0])
+
+    def tenu(self, L, h):
+        """Idem quand ils portent trois objets à côté de h (et celles de h lui-même)"""
+        return self.etoile[L][3].get(h, self.etoile[L][1])
 
     def score(self, L, h, b, emb=0, plus=False):
         """Place prévue du plateau b au niveau L, porté par h"""
         b = np.asarray(b)
         c = np.minimum(self.J.M[b].sum(0) + emb, 13)
-        s, H = self.ste(L, h)[b], self.etoile[L][1][b]
+        s, H = self.ste(L, h)[b], self.tenu(L, h)[b]
         v = (self.base[L] + self.V[L][b].sum() + self.G[L][self.K, c].sum() + self.DP[np.ix_(b, b)].sum() / 2
              + ((s - 2) * self.et[b, 0]).sum() + self.seul[h][b].sum())
         dev = self.port[b] + self.PT[b][:, self.K, c].sum(1) + (H - 2) * self.et[b, 1] - (s - 2) * self.et[b, 0] + self.manie[h][b]
         ih = int(np.flatnonzero(b == h)[0])
         dev[ih] -= self.manie[h][h]
         dev[~self.porte[b]] = 9
+        if self.J.cost[h] <= 3:                # un reroll donne ses objets tôt : pas à un 5 PO qu'on verra peut-être
+            dev[self.J.cost[b] == 5] = 9
         if dev[ih] > 5:                        # unité dont on n'a jamais vu ce que valent ses objets
             dev[ih] = .3
-        v += dev[ih]
+        v += dev[ih] + self.BLOQUE * sum(m for _, _, m in self.J.bloquees(b))
         o = [(h, 1.0)]
         r = [i for i in np.argsort(dev) if i != ih and dev[i] < 9]
         want = self.J.tank[b] != self.J.tank[h]
@@ -391,11 +451,11 @@ class Atelier:
 
     def permis(self, L, h, B):
         """Unités qu'on peut ajouter à B sans sortir d'une partie réaliste"""
-        J, lim, m = self.J, self.lim[L, h], ~self.interdit
+        J, lim, m = self.J, self.lim[L, h], ~self.interdit & ~self.rare[h]
         B = np.asarray(B)
         m[B] = False
         N, cs, or_ = L - len(B), J.cost[B], J.cost * 3 ** (self.ste(L, h) - 1)
-        go = or_[B].sum() - or_[h] + J.cost[h] * 3 ** (self.etoile[L][1][h] - 1)
+        go = or_[B].sum() - or_[h] + J.cost[h] * 3 ** (self.tenu(L, h)[h] - 1)
         nt, nf = J.tank[B].sum(), J.front[B].sum()
         if (cs == 5).sum() >= lim["n5"][1]:
             m &= J.cost != 5
@@ -455,7 +515,7 @@ class Atelier:
         J, rng, O = self.J, np.random.default_rng(h * 100 + L), {}
         v, e, graines = self.V[L] + self.seul[h] + self.DP[h], np.zeros(self.k, int) + emb, [[h]]
         for t in range(self.k):
-            mem = [int(i) for i in np.argsort(v) if J.M[i, t] and i != h and not self.interdit[i]]
+            mem = [int(i) for i in np.argsort(v) if J.M[i, t] and i != h and not self.interdit[i] and not self.rare[h][i] and (J.cost[i] < 5 or L > 8)]
             for b in J.T[J.TL[t]]["bps"][:4]:
                 q = b - J.M[h, t] - e[t]
                 if 0 < q <= min(L - 1, len(mem)):
@@ -476,10 +536,11 @@ class Atelier:
                 O[r[1]] = r[0]
         return sorted((v, b) for b, v in O.items())
 
-    def suite(self, L, h, B, sorties=2):
-        """Meilleur plateau de niveau L à partir de B, en sortant le moins d'unités possible"""
+    def suite(self, L, h, B, sorties=2, garde=(), cinq=True):
+        """Meilleur plateau de niveau L à partir de B, en sortant le moins d'unités possible (jamais celles de
+        « garde »). cinq=False : sans ajouter d'unité à 5 PO"""
         best = None
-        lib = [x for x in B if x != h]
+        lib = [x for x in B if x != h and x not in garde]
         ens = [()] + [(x,) for x in lib] + ([(x, y) for i, x in enumerate(lib) for y in lib[i + 1:]] if sorties > 1 else [])
         for S in ens:
             R = [x for x in B if x not in S]
@@ -487,6 +548,8 @@ class Atelier:
             while len(R) < L:
                 a, p = self.gain(L, h, R), self.permis(L, h, R)
                 p[list(S)] = False
+                if not cinq:
+                    p &= self.J.cost < 5
                 a[~p] = 9
                 i = int(a.argmin())
                 if a[i] >= 9:
@@ -579,6 +642,7 @@ class Debut:
         for L in self.LV:
             self.V[L] = self.V[L] - .015 * np.clip(-np.log((self.vu[L] + 1e-4) / .03), 0, 4)
         self.n, self.K = sum(k[2] for k in K), np.arange(len(J.TL))
+        J.tot = J.deblocages([(b, n) for L, b, n, _ in K if L <= 6], 300)
 
     def fiabilite(self, graine=5):
         """Corrélation, par niveau, sur un quart des plateaux que le modèle n'a pas vus"""
@@ -622,26 +686,23 @@ class Debut:
 class Chemins:
     """Redescend du plateau de fin jusqu'au niveau 4. À chaque niveau on garde ce qui sert plus tard,
     et les bouche-trous sont choisis pour gagner des combats tout de suite."""
-    TROIS = {4: 1, 5: 2, 6: 4, 7: 9}       # nombre de 3 PO réaliste selon le niveau
+    # unités à 3 PO qu'on a vraiment à chaque niveau (mesuré), dans un reroll 3 PO et dans les autres plans
+    TROIS = {3: {4: 1, 5: 2, 6: 3, 7: 5}, 0: {4: 0, 5: 1, 6: 2, 7: 3}}
     CHANGE = .022                          # coût d'une unité posée puis revendue, en taux de victoire
 
     def __init__(self, A, E):
         self.A, self.E, self.J = A, E, A.J
         U = self.J.U
         self.min = np.array([U[u].get("unlockLvl") or 0 for u in self.J.UL])
-        # « ayez une Annie 2 étoiles » : Tibbers ne vient pas sans Annie
-        noms = [(i, re.compile(r"\b" + re.escape(U[u]["name"].split(" (")[0]) + r"\b")) for i, u in enumerate(self.J.UL)]
-        self.requis = {i: r for i, u in enumerate(self.J.UL) if U[u].get("unlock")
-                       for r in [{j for j, x in noms if j != i and x.search(U[u]["unlock"])}] if r}
         role = [self.J.U[u]["role"] for u in self.J.UL]
         self.magie = np.array(["magique" in r for r in role])
         self.classe = [r.split(" ")[0] for r in role]
 
-    def dispo(self, L, B, quatre):
+    def dispo(self, L, B, quatre, trois):
         J, B = self.J, list(B)
         m = (J.cost <= (4 if L >= 7 else 3)) & (self.min <= L) & ~self.A.interdit
         c = J.cost[B]
-        if (c == 3).sum() >= self.TROIS[L]:
+        if (c == 3).sum() >= trois:
             m &= J.cost != 3
         if (c == 4).sum() >= quatre:
             m &= J.cost != 4
@@ -649,8 +710,10 @@ class Chemins:
         for g in J.doubles:
             if any(x in B for x in g):
                 m[g] = False
-        for i, r in self.requis.items():
-            if L <= 7 and not r & set(B):
+        # une unité à débloquer ne vient que si le plateau peut encore réunir ce qu'elle demande
+        b, reste = set(B), L - len(B) - 1
+        for i, l in (J.tot if L <= 6 else J.cles).items():
+            if any(len(q & b) + reste < k for q, k in l):
                 m[i] = False
         return m
 
@@ -658,35 +721,40 @@ class Chemins:
         """À quel point i peut porter les objets de h en attendant"""
         return (0 if self.J.tank[i] else 1) * (1.0 * (self.magie[i] == self.magie[h]) + .5 * (self.classe[i] == self.classe[h]) + .1 * min(3, self.J.cost[i]))
 
-    def valeur(self, L, h, b):
+    def valeur(self, L, h, b, cibles=()):
         J, v = self.J, self.E.score(L, b)
         t = J.tank[list(b)].sum()
         if t < 1 + (L >= 6):
             v -= .05
-        if L < 7:
-            v -= .08 * sum(1 for i in b if i in self.requis and not self.requis[i] & set(b))
+        v -= .3 * sum(k for _, _, k in J.bloquees(b, L <= 6))      # Lulu sans Hyperpop : elle n'est même pas au shop
+        v += .015 * len(cibles & set(b))   # une unité à monter 3 étoiles se ramasse dès qu'elle passe
         if h in b:
             v += .03
         else:
-            v += .025 * min(1.6, max((self.tient(h, i) for i in b), default=0))
+            t = max((self.tient(h, i) for i in b), default=0)      # quelqu'un doit porter ses objets en attendant, du même type de dégâts
+            v += .06 * min(1.3, t) - .08 * (t < 1)
         if L == 7:
             q = h if h in b else max(b, key=lambda i: self.tient(h, i))
             if self.A.nh[q] > 3000:
                 v = .5 * v + .5 * (.5 - .12 * (self.A.score(7, q, b) - 5.6))
         return v
 
-    def descend(self, L, h, N, faisceau=10):
+    def descend(self, L, h, N, faisceau=10, cibles=frozenset(), c=0, relance=8):
+        """cibles : unités à monter 3 étoiles ; c : leur coût le plus haut ; relance : niveau où on les cherche.
+        À partir de ce niveau elles sont toutes sur le plateau : on ne relance pas pour une unité absente."""
         J, N, out = self.J, list(N), {}
-        quatre = 1 if L == 7 else 0
+        quatre, trois = (1 if c else 2) if L == 7 else 0, self.TROIS[3 if c == 3 else 0][L]
+        fixes = {x for x in cibles if L >= relance or L >= 6 and J.cost[x] <= 2}
         hors = [x for x in N if J.cost[x] > (4 if L >= 7 else 3) or self.min[x] > L]
         q4 = [x for x in N if J.cost[x] == 4 and x not in hors]
         q3 = [x for x in N if J.cost[x] == 3 and x not in hors]
-        bases = [hors + [y for y in q4 if y != x] for x in q4] if len(q4) > quatre and quatre else [hors + ([] if quatre else q4)]
-        if len(q3) > self.TROIS[L]:
-            tri = sorted(q3, key=lambda x: (x == h, -self.E.V[L][x]))
-            bases = [b + tri[:len(q3) - self.TROIS[L]] for b in bases]
+        bases = [hors + [y for y in q4 if y not in g] for g in itertools.combinations(q4, quatre)] if len(q4) > quatre else [hors]
+        trois = max(trois, len(fixes & set(q3)))
+        if len(q3) > trois:
+            tri = sorted(q3, key=lambda x: (x in fixes, x == h, x in cibles, self.E.V[L][x]))
+            bases = [b + tri[:len(q3) - trois] for b in bases]
         for F in bases:
-            lib = [x for x in N if x not in F and x != h]
+            lib = [x for x in N if x not in F and x != h and x not in fixes]
             ens = [()] + [(x,) for x in lib] + [(x, y) for i, x in enumerate(lib) for y in lib[i + 1:]] * (len(F) < 2)
             for S in ens:
                 R = [x for x in N if x not in F and x not in S]
@@ -697,7 +765,7 @@ class Chemins:
                     suiv = {}
                     for e in etats:
                         a = self.E.gain(L, e)
-                        p = self.dispo(L, e, quatre)
+                        p = self.dispo(L, e, quatre, trois)
                         p[list(S)] = False
                         a[~p] = -9
                         for i in np.argsort(-a)[:3]:
@@ -706,18 +774,20 @@ class Chemins:
                     etats = [list(x) for x in sorted(suiv, key=lambda x: -self.E.score(L, x))[:4]]
                 for e in etats:
                     b = tuple(sorted(e))
-                    v = self.valeur(L, h, b) - self.CHANGE * len(set(b) - set(N))
+                    v = self.valeur(L, h, b, cibles) - self.CHANGE * len(set(b) - set(N))
                     if v > out.get(b, -9):
                         out[b] = v
-        return sorted(out.items(), key=lambda x: -x[1])[:faisceau]
+        # de ce niveau au suivant, deux unités sortent au plus : on fait évoluer un plateau, on n'en change pas
+        doux = {b: v for b, v in out.items() if len(set(b) - set(N)) <= 2}
+        return sorted((doux or out).items(), key=lambda x: -x[1])[:faisceau]
 
-    def trace(self, L0, h, B, faisceau=8):
+    def trace(self, L0, h, B, cibles=frozenset(), c=0, relance=8, faisceau=8):
         """Chemins complets du niveau L0 - 1 au niveau 4 : [(valeur, {niveau: plateau})], meilleurs d'abord"""
         ch = [(0.0, {L0: tuple(B)})]
         for L in range(L0 - 1, 3, -1):
             n = {}
             for v, d in ch:
-                for b, s in self.descend(L, h, d[L + 1], faisceau):
+                for b, s in self.descend(L, h, d[L + 1], faisceau, cibles, c, relance):
                     if v + s > n.get(b, (-9,))[0]:
                         n[b] = (v + s, {**d, L: b})
             ch = sorted(n.values(), key=lambda x: -x[0])[:faisceau]
@@ -741,8 +811,8 @@ def _cherche(a):
 
 
 def _chemin(a):
-    k, L, h, b = a
-    return k, _A.trace(L, h, b)
+    k, *reste = a
+    return k, _A.trace(*reste)
 
 
 def en_parallele(objet, f, js):
@@ -784,6 +854,7 @@ def boucle(J, demander, porteurs, avant=None, tours=3, fils=6, log=print):
     bilan = []
     for tour in range(tours + 1):
         B = plateaux(rows)
+        J.cles = J.deblocages([(us, n) for _, us, _, _, _, n, _ in B])
         m = Modele(J, B, avant)
         A = Atelier(J, B, m)
         carrys = [u for u in porteurs if not J.tank[J.ui[u]] and J.U[u]["cost"] <= 5 and A.nh[J.ui[u]] > 8000]

@@ -1,5 +1,5 @@
 'use strict';
-/* Règles chiffrées de TFT utilisées par le moteur et l'onglet Mémo.
+/* Règles chiffrées de TFT utilisées par la page (economie.js, Mémo) et par la mise à jour (economie.py).
    Fichier tenu à la main : les sites de stats ne publient pas ces tables dans leurs données.
    Vérifié le 22/12/2026 pour le patch 19.2 (table de TFTflow, notes de patch Riot). */
 window.REGLES = {
@@ -13,7 +13,6 @@ window.REGLES = {
   xp: {3: 2, 4: 6, 5: 10, 6: 20, 7: 36, 8: 60, 9: 68, 10: 68},        // XP pour atteindre ce niveau
   degats: {2: 2, 3: 6, 4: 7, 5: 10, 6: 12, 7: 17},                    // + 1 par unité ennemie survivante
   augments: {Or: 65, Argent: 26, Prismatique: 9},                     // premier augment (2-1)
-  // boutiques gratuites vues d'ici la prochaine grande décision : [niveau, nombre de boutiques]
-  boutiques: {2: [[4, 3], [5, 4]], 3: [[6, 6]], 4: [[7, 2], [8, 4]]},
+  // pour chaque bouton « Stage » : la prochaine grande décision
   jusqua: {2: '3-2', 3: '4-1', 4: '5-1'},
 };

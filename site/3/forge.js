@@ -10,14 +10,24 @@
     const cost = UL.map(u => U[u]?.cost || 9), TR = UL.map(u => (U[u]?.traits || []).filter(t => ti.has(t)).map(t => ti.get(t)));
     const c = a => a.map(v => v / 100), plein = (l, r = 14) => { const M = Array.from({length: k}, () => null); for (const [i, v] of l) M[i] = v.map(x => x / 100); return M; };
     const carre = (l, d = 100) => { const M = Array.from({length: n}, () => new Float32Array(n)); l.forEach((r, i) => r.forEach((v, j) => { M[i][j] = M[j][i] = v / d; })); return M; };
-    const LV = F.niv, V = {}, G = {}, HO = {}, ST = {}, DP = carre(F.DP), CO = carre(F.co), et = F.et.map(c), port = c(F.port), PT = {}, seul = {}, manie = {}, base = {};
-    for (const L of LV) { V[L] = c(F.V[L]); G[L] = plein(F.G[L]); HO[L] = c(F.hold[L]); base[L] = F.base[L] / 100; ST[L] = {}; for (const h in F.ste[L]) ST[L][h] = c(F.ste[L][h]); }
+    const LV = F.niv, V = {}, G = {}, HO = {}, ST = {}, TE = {}, RARE = {}, DP = carre(F.DP), CO = carre(F.co), et = F.et.map(c), port = c(F.port), PT = {}, seul = {}, manie = {}, base = {};
+    for (const L of LV) { V[L] = c(F.V[L]); G[L] = plein(F.G[L]); HO[L] = c(F.hold[L]); base[L] = F.base[L] / 100; ST[L] = {}; for (const h in F.ste[L]) ST[L][h] = c(F.ste[L][h]); TE[L] = {}; for (const h in F.tenu[L]) TE[L][h] = c(F.tenu[L][h]); }
+    for (const h in F.rare) RARE[h] = new Set(F.rare[h]);
     for (const h in F.PT) PT[h] = plein(F.PT[h]);
     for (const h in F.seul) { seul[h] = c(F.seul[h]); manie[h] = c(F.manie[h]); }
     const tank = F.tank, front = F.front, interdit = new Set(F.interdit), CAR = new Set(F.car);
     const at = (M, t, x) => { const r = M && M[t]; return r ? r[Math.min(x, 13)] : 0; };
     const ste = (L, h) => ST[L][h] || HO[L].map(() => 1.9);
+    const tenu = (L, h) => TE[L][h] || HO[L];      // étoiles des porteurs d'objets à côté de h : Draven est 3 étoiles avec Kai'Sa, jamais avec Twisted Fate
     const porteurSur = h => CAR.has(h);
+    /* Unités à débloquer que ce plateau ne permet pas d'avoir : [unité, ce qui compte, combien il en manque].
+       La condition vient du texte du jeu, le nombre des vraies parties ; « tot » : en début de partie. */
+    const cles = l => { const m = new Map(); for (const [i, q, x] of l || []) { if (!m.has(i)) m.set(i, []); m.get(i).push([new Set(q), x]); } return m; }, CLES = cles(F.cles), TOT = cles(F.tot);
+    function bloquees(b, tot) {
+      const out = [], M = tot ? TOT : CLES;
+      for (const i of b) { const l = M.get(i); if (l) for (const [q, m] of l) { let a = 0; for (const j of b) if (q.has(j)) a++; if (a < m) out.push([i, q, m - a]); } }
+      return out;
+    }
 
     // nombre d'unités de chaque trait ; un emblème ne compte que s'il reste quelqu'un pour le porter
     function compte(b, emb) {
@@ -31,12 +41,12 @@
        emblème, où les vraies parties montrent qu'elle se trompe (corrélation 0,42 au lieu de 0,23). */
     const PAIRE = F.paire || .2;
     function score(L, h, b, emb, detail, prud = 1) {
-      const x = compte(b, emb), s = ste(L, h), H = HO[L], g = G[L], P = PT[h];
+      const x = compte(b, emb), s = ste(L, h), H = tenu(L, h), g = G[L], P = PT[h];
       let corps = 0, traits = 0, paires = 0, solo = 0;
       for (let i = 0; i < b.length; i++) { const u = b[i]; corps += V[L][u] + (s[u] - 2) * et[u][0]; solo += prud * seul[h][u]; for (let j = 0; j < i; j++) paires += DP[u][b[j]] - (1 - prud) * PAIRE * CO[u][b[j]]; }
       for (let t = 0; t < k; t++) if (x[t]) traits += at(g, t, x[t]);
       const dev = b.map(u => {
-        if (port[u] >= 9) return 9;
+        if (port[u] >= 9 || cost[u] === 5 && cost[h] <= 3) return 9;      // un reroll donne ses objets tôt : pas à un 5 PO qu'on verra peut-être
         let v = port[u] + (H[u] - 2) * et[u][1] - (s[u] - 2) * et[u][0] + (u === h ? 0 : manie[h][u]);
         const p = PT[u]; if (p) for (let t = 0; t < k; t++) if (x[t] && p[t]) v += p[t][Math.min(x[t], 13)];
         return v;
@@ -45,8 +55,9 @@
       let obj = dev[ih]; const o = [[h, 1]], r = b.map((_, i) => i).filter(i => i !== ih && dev[i] < 9).sort((a, z) => dev[a] - dev[z]);
       const a = r.find(i => tank[b[i]] !== tank[h]); if (a == null) obj += .25; else { o.push([b[a], .8]); obj += .8 * Math.min(dev[a], .15); }
       const z = r.find(i => i !== a); if (z != null) { o.push([b[z], .5]); obj += .5 * Math.min(dev[z], 0); }
-      const v = base[L] + corps + traits + paires + solo + obj;
-      return detail ? {v, corps, traits, paires, solo, obj, o, x} : v;
+      let impossible = 0; for (const x of bloquees(b)) impossible += (F.bloque || .25) * x[2];
+      const v = base[L] + corps + traits + paires + solo + obj + impossible;
+      return detail ? {v, corps, traits, paires, solo, obj, o, x, impossible} : v;
     }
     function gain(L, h, b, emb, prud = 1) {        // ce que change l'arrivée de chaque unité
       const x = compte(b, emb), g = G[L], P = PT[h], s = ste(L, h), d = new Float32Array(k), out = new Float32Array(n);
@@ -55,12 +66,12 @@
       return out;
     }
     function permis(L, h, b, plus) {     // unités qu'on peut ajouter sans sortir d'une partie réaliste
-      const [n5, n4, t0, t1, f0, or] = F.lim[L][h] || [2, 5, 2, 5, 3, 999], s = ste(L, h), N = L - b.length, m = new Uint8Array(n), og = u => cost[u] * 3 ** (s[u] - 1);
-      let c5 = 0, c4 = 0, nt = 0, nf = 0, g = 0; for (const u of b) { c5 += cost[u] === 5; c4 += cost[u] >= 4; nt += tank[u]; nf += front[u]; g += u === h ? cost[h] * 3 ** (HO[L][h] - 1) : og(u); }
+      const [m5, n4, t0, t1, f0, or] = F.lim[L][h] || [2, 5, 2, 5, 3, 999], n5 = Math.min(m5, {7: 0, 8: 1}[L] ?? 9), s = ste(L, h), N = L - b.length, m = new Uint8Array(n), og = u => cost[u] * 3 ** (s[u] - 1);
+      let c5 = 0, c4 = 0, nt = 0, nf = 0, g = 0; for (const u of b) { c5 += cost[u] === 5; c4 += cost[u] >= 4; nt += tank[u]; nf += front[u]; g += u === h ? cost[h] * 3 ** (tenu(L, h)[h] - 1) : og(u); }
       const bloque = new Set(b); for (const d of F.doubles) if (d.some(x => bloque.has(x))) d.forEach(x => bloque.add(x));
-      const bt = N <= Math.max(2, t0) - nt, bf = !bt && N <= f0 - nf;
+      const rare = RARE[h], bt = N <= Math.max(2, t0) - nt, bf = !bt && N <= f0 - nf;
       for (let u = 0; u < n; u++) {
-        if (bloque.has(u) || interdit.has(u) && !plus?.has(u)) continue;
+        if (bloque.has(u) || (interdit.has(u) || rare?.has(u)) && !plus?.has(u)) continue;
         if (cost[u] === 5 && c5 >= n5 && !plus?.has(u) || cost[u] >= 4 && c4 >= n4 && !plus?.has(u) || bt && !tank[u] || bf && !front[u] || tank[u] && nt >= t1) continue;
         if (g + og(u) > or * 1.03 && !plus?.has(u)) continue;
         m[u] = 1;
@@ -95,7 +106,7 @@
       const v = Array.from(gain(L, h, [h], o.emb)), e = new Map(o.emb || []), out = new Map(), gr = [[h]];
       for (let t = 0; t < k; t++) {
         if (o.traits && !o.traits.has(t)) continue;
-        const mem = []; for (let u = 0; u < n; u++) if (u !== h && TR[u].includes(t) && !interdit.has(u)) mem.push(u); mem.sort((a, z) => v[a] - (o.bonus?.(a) || 0) - v[z] + (o.bonus?.(z) || 0));
+        const mem = []; for (let u = 0; u < n; u++) if (u !== h && TR[u].includes(t) && !interdit.has(u) && !RARE[h]?.has(u) && (cost[u] < 5 || L > 8)) mem.push(u); mem.sort((a, z) => v[a] - (o.bonus?.(a) || 0) - v[z] + (o.bonus?.(z) || 0));
         const n0 = TR[h].includes(t) ? 1 : 0;
         for (const s of [...new Set(T[TL[t]].bps)].slice(0, 4)) { const q = s - n0 - (e.get(t) || 0); if (q > 0 && q <= Math.min(L - 1, mem.length) && (n0 || e.has(t) || s <= 4)) gr.push([h, ...mem.slice(0, q)]); }
       }
@@ -131,8 +142,8 @@
       return v;
     }
     const clampL = L => Math.max(4, Math.min(7, L));
-    const manque = (u, b) => E.req[u] && !E.req[u].some(x => b.includes(x));     // Tibbers sans Annie
-    return {F, UL, TL, ui, ti, cost, TR, LV, score, gain, permis, monte, cherche, suite, apport, compte, combats, porteurSur, manque, tank, front, DP, CO, port, PT, G, V, EV, EVU, HO, ste, interdit, min: E.min,
+    const manque = (u, b, tot = true) => (tot ? TOT : CLES).has(u) && bloquees(b.includes(u) ? b : [...b, u], tot).some(x => x[0] === u);     // Tibbers sans Annie
+    return {F, UL, TL, ui, ti, cost, TR, LV, score, gain, permis, monte, cherche, suite, apport, compte, combats, porteurSur, manque, bloquees, tenu, tank, front, DP, CO, port, PT, G, V, EV, EVU, HO, ste, interdit, min: E.min,
       ids: b => b.map(i => UL[i]), ix: us => us.map(u => ui.get(u)).filter(i => i != null),
       emb: lots => lots.map(([t, m]) => [ti.get(t), m]).filter(x => x[0] != null)};
   };

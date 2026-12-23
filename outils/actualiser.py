@@ -89,7 +89,8 @@ def preparer(v, tmp):
     alleger.alleger(data)
     d = alleger.charger(data)
     n = (len(d["comps"]), len(d["units"]), sum(1 for c in d["comps"] if c.get("stats")))
-    if n[0] < 25 or n[1] < 50 or n[2] < 20:
+    # la version 3 retire elle-même les compos qui se contredisent : elle peut en publier un peu moins
+    if n[0] < (18 if v == "3" else 25) or n[1] < 50 or n[2] < (15 if v == "3" else 20):
         raise ValueError(f"données incomplètes : {n[0]} compos, {n[1]} champions, {n[2]} compos avec statistiques")
     return t, d["meta"]["patch"]
 

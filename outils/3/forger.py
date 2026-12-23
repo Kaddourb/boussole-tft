@@ -3,8 +3,9 @@
 Enchaîne les étapes de la méthode, dans l'ordre :
   1. fabrique.py  mesure la force de chaque unité, trait, étoile, association et objet, imagine des
                   plateaux, va vérifier s'ils existent dans de vraies parties, corrige, recommence ;
-  2. compos.py    garde les meilleurs, leur construit un chemin du niveau 4 au niveau 10, puis cherche
-                  les meilleurs objets de chaque porteur ;
+  2. compos.py    garde les meilleurs, décide comment ils se jouent (reroll, niveau 8 ou 9 rapide) d'après
+                  economie.py, écarte ce qui n'est pas faisable, construit un chemin du niveau 4 au
+                  niveau 10, puis cherche les meilleurs objets de chaque porteur ;
   3. analyse.py   mesure à qui profite chaque emblème et chaque paire d'emblèmes ;
   4. combat.py    règle le simulateur sur les vrais taux de victoire des débuts de partie ;
   5. exporter.py  écrit tout ce dont la page a besoin.
@@ -18,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 import analyse
 import combat
 import compos
+import economie
 import exporter
 import fabrique
 from fabrique import moy
@@ -61,6 +63,16 @@ def simulateur(J, lk, details, log):
     return combat.exporter(A, R, fiab), combat.etoiles(A, combat.debuts(J, details, 100))
 
 
+def etoile_portee(bib, A, J):
+    """Étoiles d'un porteur dans la meilleure de mes compos où il porte ses objets : ses objets se lisent à ce niveau-là"""
+    t = {}
+    for c in bib.cs:
+        for i in bib.porteurs(c)[:4]:
+            e = c["etoiles"].get(i) or bib.etoile(c, i)
+            t.setdefault(i, 3 if i in c["cibles"] else 2 if e[0] + e[1] >= (.7 if J.cost[i] == 5 else .5) else 1)
+    return lambda u: max(2 if J.U[u]["cost"] <= 4 else 1, t.get(J.ui[u]) or max(1, min(3, round(float(A.etoile[8][1][J.ui[u]])))))
+
+
 def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log):
     """avant : poids.json de la dernière mise à jour (point de départ du modèle, photos de la méta)"""
     t0, dem = time.time(), Lecteur(lire)
@@ -80,7 +92,7 @@ def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log)
     E = fabrique.Debut(J, details)
     bib = compos.Bibliotheque(J, A, E, O, carrys, dem, details, FILS, log, lignes=B, avant=avant.get("compos"))
     ps = {J.UL[i] for x in bib.cs for i in [x["h"], x["q"], *x["aussi"]] + bib.porteurs(x)[:4]} | set(carrys)
-    ob = compos.Objets(J, dem, sorted(ps), lambda u: max(1, min(3, round(float(A.etoile[8][1][J.ui[u]])))), FILS)
+    ob = compos.Objets(J, dem, sorted(ps), etoile_portee(bib, A, J), FILS)
     log(f"     {len(bib.cs)} compos, {len(ps)} porteurs, {time.time() - t0:.0f} s")
 
     log("6/7  Emblèmes, ouvertures et simulateur de combats…")
@@ -106,6 +118,16 @@ def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log)
             log(f"     ! simulateur : {e}" + (" ; réglage précédent gardé" if arene else ""))
     x = exporter.Export(bib, ob, details, dem, aug_tiers, {k: embl.pour_compo(k).get("port") for k in details}, dons, fab, FILS)
     cs, deb = x.compos(), analyse.Debuts(details, units, traits)
+    # dernier contrôle, comme un joueur : une compo qui se contredit n'est pas publiée
+    fautes = {c["id"]: economie.controler(c, J) for c in cs}
+    for c in cs:
+        for f in fautes[c["id"]]:
+            log(f"     ! {c['title']} écartée, {f}")
+    if sum(not f for f in fautes.values()) < 12:
+        raise ValueError("trop de compos incohérentes")
+    log(f"     contrôle des règles du jeu : {sum(not f for f in fautes.values())} compos sur {len(cs)} sans contradiction")
+    bib.cs = [b for b, c in zip(bib.cs, cs) if not fautes[c["id"]]]
+    cs = [c for c in cs if not fautes[c["id"]]]
     forces = x.meta()
     objets, trios = x.objets()
     histo = exporter.historique(avant.get("histo"), meta["date"], meta["patch"], forces, cs)
@@ -113,7 +135,7 @@ def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log)
     debuts = {"uix": sorted(units), "cix": cix, "boards": deb.bruts(uidx, {c: i for i, c in enumerate(cix)}),
               "n": sum(r[3] for r in deb.rows if r[1] <= 5), "moy": deb.moyennes((4, 5, 6, 7))}
     page = {"comps": cs, "openers": x.ouvertures(deb), "debuts": debuts, "emblemes": {**embl.exporter(uidx), "plateaux": x.plateaux(uidx)},
-            "objets": objets, "trios": trios, "etoiles": etoiles, "forces": forces, "histo": histo}
+            "plans": bib.eco.exporter(), "objets": objets, "trios": trios, "etoiles": etoiles, "forces": forces, "histo": histo}
     if choix:
         page["choix"] = choix
     if valeurs:

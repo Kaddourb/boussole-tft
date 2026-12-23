@@ -1,7 +1,9 @@
 """Boussole TFT 3 : assemble les compos sorties de la fabrique.
 
-Pour chaque porteur, on garde ses meilleurs plateaux vraiment différents, on trace le chemin du niveau 4
-au niveau 10, on choisit les objets d'après leurs résultats, puis on ancre la note sur de vraies parties :
+Pour chaque porteur, on garde ses meilleurs plateaux vraiment différents, on lit dans les vraies parties
+quelles étoiles on y a et comment ça se joue (reroll ou niveau 8 rapide, voir economie.py), on écarte ce
+qui ne se joue pas, on trace le chemin du niveau 4 au niveau 10, on choisit les objets d'après leurs
+résultats, puis on ancre la note sur de vraies parties :
     place attendue = somme sur les niveaux de fin [ part des parties × (vraie place + ce que mon plateau améliore) ]
 """
 import collections
@@ -10,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+import economie
 import fabrique as F
 
 CONFIANCE = .3        # part gardée de l'amélioration prévue : mesurée sur d'autres parties (Or et Argent)
@@ -29,6 +32,17 @@ def niveaux(demander, f):
             if n:
                 out[int(r["level"])] = (n, a)
     return out
+
+
+def etoiles(demander, f):
+    """{unité: (parties, part finie 2 étoiles, part finie 3 étoiles)} pour un filtre"""
+    t = collections.defaultdict(lambda: [0, 0, 0])
+    for r in demander("unit_tier_numitems_unique", f):
+        u, _, z = (r.get("unit_tier_numitems_unique") or "").rpartition("-")
+        z = z.split("_")
+        if len(z) == 3 and z[0] == "1" and z[1] in "123":
+            t[u][int(z[1]) - 1] += F.moy(r["placement_count"])[0]
+    return {u: (sum(x), x[1] / sum(x), x[2] / sum(x)) for u, x in t.items() if sum(x)}
 
 
 class Objets:
@@ -108,7 +122,7 @@ class Bibliotheque:
         self.J, self.A, self.E, self.log, self.carrys, self.lignes = J, A, E, log, carrys, lignes
         self.ch = F.Chemins(A, E)
         self.demander, self.fils = demander, fils
-        self.details = details
+        self.details, self.eco = details, economie.Plans(J, details)
         base = []
         for u in carrys:
             h = J.ui[u]
@@ -121,11 +135,21 @@ class Bibliotheque:
             self.bases()
             sq = self.squelettes(base)
             # les vraies parties de chaque noyau. Un carry à 5 PO ne se prévoit pas : on lit celles du carry qui l'attend
-            reel = list(ex.map(lambda s: niveaux(demander, f"&unit_tier_numitems_unique={J.UL[s['q']]}-1_.*_3" + "".join(f"&unit_unique={J.UL[i]}-1" for i in s["noyau"])), sq))
-        cs = [self.compo(s, r) for s, r in zip(sq, reel)]
-        cs.sort(key=lambda c: c["y"])
+            f = lambda s: f"&unit_tier_numitems_unique={J.UL[s['q']]}-1_.*_3" + "".join(f"&unit_unique={J.UL[i]}-1" for i in s["noyau"])
+            reel = ex.map(lambda s: niveaux(demander, f(s)), sq)
+            for s, e in zip(sq, ex.map(lambda s: etoiles(demander, f(s)), sq)):
+                s["vues"] = e
+            for s, r in zip(sq, reel):
+                s["reel"] = r
+        n0 = len(sq)
+        sq = [s for s in sq if self.jouable(s)]
+        log(f"     {n0} plateaux de fin, {n0 - len(sq)} écartés : étoiles, déblocages ou plan irréalistes")
+        self.chemins(sq)
+        cs = [self.compo(s, s["reel"]) for s in sq]
+        # à place égale, le plan qui ne repose pas sur un 5 PO passe devant
+        cs.sort(key=lambda c: c["y"] + .08 * (J.cost[c["h"]] == 5))
         # ni faible, ni invérifiable, ni démentie par ses propres vraies parties
-        self.cs = [c for c in self.trier(cs) if c["y"] <= 4.65 and (c["n"] >= 300 or c["proche"][0] >= 300) and not (c["vrai"] and c["vrai"] + c["rate"] > 4.75)]
+        self.cs = [c for c in sorted(self.trier(cs), key=lambda c: c["y"]) if c["y"] <= 4.65 and (c["n"] >= 300 or c["proche"][0] >= 300) and not (c["vrai"] and c["vrai"] + c["rate"] > 4.75)]
 
     def noyau(self, h, b):
         """Trois équipiers qui font l'identité du plateau : les plus liés entre eux et au porteur"""
@@ -171,26 +195,78 @@ class Bibliotheque:
         A, cost = self.A, self.J.cost
         if h in b and (cost[h] < 5 or not prevu):
             return h
-        return max(b, key=lambda i: (cost[i] < 5) * ((A.nh[i] > 3000) * (1 + self.ch.tient(h, i)) + min(.6, A.nh[i] / 1e6)))
+        # d'abord une unité faite pour ces objets (même type de dégâts, jamais un tank), puis une que les vrais
+        # joueurs équipent. Un 5 PO vient dans une compo qui monte vite : c'est plutôt un 4 PO qui l'attend
+        def vaut(i):
+            if cost[i] == 5 or self.J.tank[i] and not self.J.tank[h]:
+                return -1 + min(.5, A.nh[i] / 1e6) - (cost[i] == 5)
+            vu = A.nh[i] > 3000
+            return self.ch.tient(h, i) + .5 * vu + .5 * (vu and cost[h] == 5 and cost[i] == 4) + min(.1, A.nh[i] / 5e6)
+        return max(b, key=vaut)
 
     def squelettes(self, bases):
-        """Les plateaux de tous les niveaux, et le noyau qui permet de retrouver la compo dans les vraies parties"""
-        A, out = self.A, []
+        """Le plateau de fin, et le noyau qui permet de retrouver la compo dans les vraies parties"""
+        out = []
         for h, L0, b in bases:
             niv = {L0: tuple(b)}
             if L0 == 9:
                 niv[8] = self.avant(h, niv[9])
-            for L in range(L0 + 1, 11):
-                niv[L] = A.suite(L, h, niv[L - 1]) or niv[L - 1]
-            out.append({"h": h, "L0": L0, "q": self.relais(h, niv[8], True), "niv": niv})
-        # les chemins du niveau 7 au niveau 4 : le plus long, donc réparti sur les cœurs de la machine
-        ch = dict(F.en_parallele(self.ch, F._chemin, [(k, 8, s["q"], s["niv"][8]) for k, s in enumerate(out)]))
-        for k, s in enumerate(out):
+            q = self.relais(h, niv[8], True)
+            out.append({"h": h, "L0": L0, "q": q, "niv": niv, "noyau": self.noyau(q, niv[8])})
+        return out
+
+    def etoile(self, s, i, L=None):
+        """(part 2 étoiles, part 3 étoiles, parties) de l'unité i dans cette compo : vraies parties du noyau,
+        sinon ce qu'on voit d'habitude à côté de ce porteur"""
+        A, v = self.A, s["vues"].get(self.J.UL[i])
+        z = s["vues"].get(self.J.UL[s["q"]], (0,))[0]
+        if v and v[0] >= max(200, .02 * z):
+            return v[1], v[2], v[0]
+        L = L or s["L0"]
+        m = float((A.tenu(L, s["h"]) if i in s["tenus"] else A.ste(L, s["h"]))[i])
+        return (max(0.0, min(1.0, m - 1)) if m <= 2 else max(0.0, 3 - m)), max(0.0, m - 2), 0
+
+    def jouable(self, s):
+        """Décide du plan (reroll, niveau 8 ou 9 rapide) d'après les étoiles des vraies parties. Rend False si
+        la compo ne se joue pas : porteur bon marché que personne ne monte 3 étoiles, 5 PO dans un reroll,
+        unité impossible à débloquer, plusieurs 5 PO qu'on ne verrait qu'avec de la chance."""
+        J, A, h, q, L0 = self.J, self.A, s["h"], s["q"], s["L0"]
+        b = s["niv"][L0]
+        s["tenus"] = [i for i, _ in A.score(L0, h, b, 0, True)[1]]
+        e = {i: self.etoile(s, i) for i in {*b, *s["niv"][8]}}
+        cib = [i for i in e if J.cost[i] <= 3 and e[i][1] >= economie.REUSSI]
+        # une seule unité 3 étoiles qui ne porte rien, c'est de la chance, pas un plan
+        if len(cib) < 2 and not any(i in s["tenus"] or i == q for i in cib):
+            cib = []
+        c = max((int(J.cost[i]) for i in cib), default=0)
+        # le porteur d'un reroll est une unité qu'on relance ; un porteur à 5 PO ne va pas avec un reroll
+        if (J.cost[h] <= 3 or cib) and h not in cib or J.bloquees(b):
+            return False
+        cinq = sum(J.cost[i] == 5 for i in b)
+        if cinq > (2 if L0 == 9 else 1) or A.rare[h][list(b)].any():
+            return False
+        for g in J.doubles:
+            if len(set(g) & set(b)) > 1:
+                return False
+        s["cibles"], s["c"] = sorted(cib, key=lambda i: (i != h, i not in s["tenus"], -J.cost[i], -e[i][1])), c
+        gr = s["reel"] or {}
+        z = sum(n for n, _ in gr.values()) or 1
+        s["style"] = f"reroll{c}" if c else "fast9" if L0 == 9 or sum(n for L, (n, _) in gr.items() if L >= 9) / z >= .62 else "fast8"
+        s["etoiles"] = e
+        return True
+
+    def chemins(self, sq):
+        """Du niveau 4 au niveau 10. Un reroll garde ses unités 3 étoiles jusqu'au bout, et les a toutes au niveau où il relance"""
+        A = self.A
+        for s in sq:
+            for L in range(s["L0"] + 1, 11):
+                s["niv"][L] = A.suite(L, s["h"], s["niv"][L - 1], garde=s["cibles"]) or s["niv"][L - 1]
+        # le plus long, donc réparti sur les cœurs de la machine
+        ch = dict(F.en_parallele(self.ch, F._chemin, [(k, 8, s["q"], s["niv"][8], frozenset(s["cibles"]), s["c"], 4 + s["c"] if s["c"] else 8) for k, s in enumerate(sq)]))
+        for k, s in enumerate(sq):
             s["ch"] = ch[k]
             s["niv"] = {**(ch[k][0][1] if ch[k] else {}), **s["niv"]}
-            s["noyau"] = self.noyau(s["q"], s["niv"][8])
             s["por"] = {L: self.relais(s["h"], x) for L, x in s["niv"].items()}
-        return out
 
     def compo(self, s, reel):
         A, J, h, niv, por, q, ny = self.A, self.J, s["h"], s["niv"], s["por"], s["q"], s["noyau"]
@@ -206,7 +282,7 @@ class Bibliotheque:
         pr = [(n, a, r) for L in (8, 9) for x, n, a, r in A.reel.get((L, por[L]), []) if len(set(x) ^ set(niv[L])) <= 2 and len(x) == L]
         z = sum(n for n, *_ in pr)
         reste = sum(n * r for n, _, r in pr) / (z + 3000)    # ce que ces vraies parties disent de plus que le modèle
-        pop = self.pop.get(int(J.cost[q]), self.pop[None])
+        pop = self.pop.get(s["c"] or None, self.pop[None])      # un reroll finit plus bas en niveau
         modele = sum(p * (self.m[min(L, 10)] + CONFIANCE * (note[min(L, 10)] - self.m[min(L, 10)]) + reste if L >= 7 else self.bas.get(L, 8))
                      for L, p in pop.items())
         # vraies parties du noyau, corrigées de ce que mon plateau fait mieux que le leur
@@ -258,10 +334,15 @@ class Bibliotheque:
                 base.append((J.ui[u], L, tuple(sorted(J.ui[v] for v in b))))
         out, vu = [], set()
         for h, L, b in base:
+            if J.bloquees(b) or A.rare[h][list(b)].any():
+                r = A.monte(L, h, b)                 # plateau devenu impossible (Lee Sin sans Xayah…) : on le répare
+                b = r[1] if r else b
             n = A.score(L, h, b)
             autres = sorted((A.score(L, i, b), i) for i in b if i != h and i in ok and (J.cost[i] == 5) == (L == 9))
             for s, i in [(n, h)] + [x for x in autres[:2] if x[0] < n + .35]:
-                r = A.monte(L, i, b, pas=2)          # deux retouches au plus : le meilleur plateau pour ce porteur, sans changer de compo
+                # deux retouches au plus : le meilleur plateau pour ce porteur, sans changer de compo.
+                # Les unités que ce porteur ne croise jamais (Taliyah à côté d'Ashe) laissent d'abord leur place
+                r = A.monte(L, i, [x for x in b if x == i or not A.rare[i][x]], pas=2)
                 x = r[1] if r else b
                 k = i, L, frozenset(x)
                 if k not in vu:

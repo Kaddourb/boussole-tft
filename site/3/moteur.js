@@ -10,7 +10,7 @@
    Une unité inutile à une compo ne la pénalise presque pas. Un emblème n'est pas un indice : il
    change vraiment la force de la compo, d'un nombre de places mesuré (voir « emblèmes »). */
 (function (root) {
-  root.MOTEUR = function (D, R, FO) {
+  root.MOTEUR = function (D, R, FO, EC) {
     const U = D.units, T = D.traits, IT = D.items, AG = D.augs, DB = D.debuts || {uix: [], cix: [], boards: [], force: {base: {}, w: {}}};
     const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
     const K = {
@@ -21,6 +21,7 @@
       sat: {2: 5, 3: 6.5, 4: 8},       // les indices plafonnent : la force garde toujours son mot à dire
       objet: 1.5, fini: 1,
       hors: {2: .9, 3: 1.2, 4: 1.5},   // aucune de tes unités ne sert dans cette compo
+      retard: {2: 0, 3: 3.5, 4: 5},    // reroll qu'on n'a plus le temps de finir : points perdus par chance de réussite perdue
     };
     const TIER = {S: .86, A: .82, B: .64, C: .46, X: .5};
 
@@ -52,7 +53,10 @@
       c.pres = c.pres || {}; c.vars = c.vars || []; c.alt = c.alt || []; c.its = c.its || []; c.pos = c.pos || {};
       c.lvl9 = c.lvl9 || []; c.caps = c.caps || []; c.augs = c.augs || []; c.augTier = c.augTier || [];
       c.cond = c.tier === 'X';                 // compo situationnelle : cachée tant que son augment (ou objet) n'est pas là
-      c.reroll = /^reroll/.test(c.style) || [...c.F.values()].filter(f => f.t >= 3).length >= 2;
+      c.plan = c.plan || EC.planDe(c.final, main, c.final.filter(f => f[2].length).map(f => f[0]));
+      c.style = c.plan.style; c.reroll = EC.coutReroll(c.plan);      // 0, ou le coût des unités qu'on monte 3 étoiles
+      // niveau où l'on relance pour chaque unité cherchée
+      c.cherche = new Map(c.plan.ou.flatMap(([L, , us]) => us.map(u => [u, L])));
       c.ci = c.cl != null ? cidx.get(c.cl) : undefined;
       // composants que réclament les objets réellement portés dans cette compo
       const k = {}; let z = 0;
@@ -312,7 +316,7 @@
         const qui = i => eq.length ? moyenne(eq.map(m => m.get(FO.UL[i]) || 0)) : 0;
         // une unité que tu as déjà vaut un petit avantage, plus grand si elle est montée
         const bonus = i => { const s = own.get(i), k = FO.cost[i]; return (s ? (s >= 3 ? .3 : s === 2 ? .1 + .02 * k : .03 + .01 * k) : 0) + (nl ? .3 * Math.max(0, qui(i) - .08) : 0); };
-        const r = FO.monte(L, h, ref, {emb, ref: new Set(ref), fixes, max: nl ? 3 : 2, cout: .07, seuil: .03, bonus, prud: nl ? .5 : 1, extra: nl ? b => .8 * valeurV2(b, lots) + gache(b, lots) : null});
+        const r = FO.monte(L, h, ref, {emb, ref: new Set(ref), fixes, max: nl ? 3 : 2, cout: .07, seuil: .03, bonus, prud: nl ? .5 : 1, extra: b => (nl ? .8 * valeurV2(b, lots) + gache(b, lots) : 0) + .5 * dur(b, own)});
         if (r) { const n = new Set(r.b); v = r.v - FO.score(L, h, ref, emb); us = [...ref.filter(i => n.has(i)), ...r.b.filter(i => !ref.includes(i)).sort((a, z) => FO.cost[a] - FO.cost[z])].map(i => FO.UL[i]); }
       }
       const o = {us, v}; if (memoP.size > 4000) memoP.clear();
@@ -391,6 +395,8 @@
     }
     const donneEmbleme = {};           // augments qui donnent l'emblème d'un trait précis (Couronne, Diadème…)
     for (const a in AG) { const x = AG[a]; if (x.traits.length === 1 && EMBDE[x.traits[0]] && x.desc?.some(s => /embl[eè]me/i.test(s[1] || ''))) donneEmbleme[a] = EMBDE[x.traits[0]]; }
+    const texteAug = a => (AG[a].desc || []).map(s => s[1] || '').join('');
+    const XP = new Set(Object.keys(AG).filter(a => AG[a].tags.includes('econ') && /\bXP\b/.test(texteAug(a)))), RELANCE = new Set(Object.keys(AG).filter(a => AG[a].tags.includes('econ') && !XP.has(a) && /relance/i.test(texteAug(a))));
     function ptsAugment(c, a, S) {
       if (c.need === a) return c.cond ? 4 : 2.6;
       const x = AG[a]; if (!x) return 0;
@@ -407,8 +413,37 @@
         if (x.traits.some(t => c.major.has(t))) v += 1.6;
         else if (x.traits.some(t => c.core.has(t))) v += .6;
         else if (!x.traits.some(t => c.allTraits.has(t))) v -= .4;
-      } else if (x.tags.includes('econ') && /fast/.test(c.style)) v += .15;
+      } else if (x.tags.includes('econ')) v += c.reroll ? RELANCE.has(a) ? .5 : XP.has(a) ? -.3 : .1 : XP.has(a) ? .45 : .15;     // relances pour un reroll, XP pour monter vite
       return Math.min(v, 2.4);
+    }
+
+    /* ------------------------------------------------------- le plan de la compo */
+    // unité qui ne se débloque qu'au stage 2 (Séraphine) : ensuite c'est trop tard
+    const TOTSEUL = new Set(Object.keys(U).filter(u => /phase 2/.test(U[u].unlock || '') && !U[u].unlockLvl)), PORTE = new Set(['main', 'carry', 'tank']);
+    const possede = (S, u) => S.own.find(o => o.u === u)?.s || 0;
+    // les objectifs du plan et la chance de les atteindre à partir de ce que tu as
+    function buts(c, S) {
+      return c.plan.buts.map(([u, t, p, n]) => { const s = possede(S, u), v = U[u].unlock && !s ? null : EC.atteindre(c.plan, u, t, s, S.stage, clamp(p, .05, .97)); return {u, t, s, p, n, v: s >= t ? 1 : v}; });
+    }
+    function retard(c, S) {            // points perdus quand il est trop tard pour lancer ce plan
+      let v = 0; const pourquoi = [];
+      if (S.stage > 2) for (const f of c.F.values()) if (TOTSEUL.has(f.u) && PORTE.has(f.role) && !possede(S, f.u)) { v += f.role === 'main' ? 4 : 2; pourquoi.push(f.u); }
+      if (c.reroll && K.retard[S.stage]) {
+        const l = buts(c, S).filter(b => b.t === 3 && b.v != null), z = l.reduce((s, b) => s + (b.u === c.mainU ? 2 : 1), 0) || 1;
+        v += K.retard[S.stage] * l.reduce((s, b) => s + (b.u === c.mainU ? 2 : 1) / z * Math.max(0, b.p - b.v), 0);
+      }
+      return {v, pourquoi};
+    }
+    // niveau qu'a cette compo pendant ce stage (au moment de l'augment, puis à la fin du stage)
+    const niveau = (c, stage, fin) => { const t = c.plan.time, r = EC.rang({2: fin ? '2-6' : '2-2', 3: fin ? '3-7' : '3-2', 4: fin ? '4-7' : '4-2'}[stage]); let L = 4; for (const l in t) if (EC.rang(t[l]) <= r) L = Math.max(L, +l); return L; };
+    // étoiles à viser pour une unité à ce niveau : les 3 étoiles n'arrivent qu'au niveau où l'on relance pour elles
+    const HAB = root.BOUSSOLE_CALCULS?.combat?.eto || {};
+    function etoileA(c, u, L) {
+      const f = c.F.get(u), but = f ? f.t : U[u].cost >= 5 ? 1 : 2, ou = c.cherche.get(u);
+      if (but >= 3 && L >= (ou || U[u].cost + 4)) return 3;
+      if (but >= 2 && c.reroll === 0 && ou && L >= ou) return 2;
+      const h = HAB[Math.min(7, L)]?.[U[u].cost - 1];
+      return Math.min(but, 2, L >= 8 ? 2 : h ? (h >= 1.5 ? 2 : 1) : 1);
     }
 
     /* --------------------------------------------------------- évaluer une compo */
@@ -433,14 +468,14 @@
       const brut = parts.reduce((s, p) => s + p.v, 0);
       // une compo où aucune de tes unités ne sert passe après celles qui en utilisent
       const hors = S.own.length && !S.own.some(o => sertA(c, o.u)) ? K.hors[st] * Math.min(1, .55 + .2 * S.own.length) : 0;
-      const tire = sat(brut, K.sat[st]) * confiance(S) - hors;
+      const tire = sat(brut, K.sat[st]) * confiance(S) - hors, tard = retard(c, S);
       const f = K.force[st] * (m.note - .6);
       const lots = lotsDe(S), pe = ptsEmblemes(c, S, lots); let emb = pe.reduce((s, p) => s + p.v, 0);
       // on ne force pas une compo faible au seul motif que l'emblème y entre
       // (sauf si elle vit de cet emblème : sa moyenne compte alors les parties jouées sans lui)
       if (lots.length) emb -= Math.min(Math.max(0, emb), KE.viable * Math.max(0, -1.2 - f) * (1 - Math.min(1, 4 * Math.max(...lots.map(([i]) => c.emb?.act?.[i] || 0)))));
       // colle : à quel point ce que tu as mène à cette compo, emblèmes compris
-      return {c, m, hors, force: f, tire, emb, colle: tire + Math.min(2.2, .6 * Math.max(0, pe.reduce((s, p) => s + (p.sert ? p.v : 0), 0))), parts: [...parts, ...pe], score: f + tire + emb};
+      return {c, m, hors, force: f, tire, emb, colle: tire + Math.min(2.2, .6 * Math.max(0, pe.reduce((s, p) => s + (p.sert ? p.v : 0), 0))), parts: [...parts, ...pe], tard, score: f + tire + emb - tard.v};
     }
     const visible = (c, S) => !c.cond || (c.need && (S.augs || []).includes(c.need)) || (c.needItem && !!(S.done || {})[c.needItem]);
     function classer(S, tout) {
@@ -457,7 +492,12 @@
       for (const t in n) { const x = T[t]; if (!x || x.unique) continue; const p = [...x.bps].filter(b => n[t] >= b).pop(); if (!p || x.stars && n[t] < 3) continue; const s = (x.sty[x.bps.lastIndexOf(p)] || 1) * 2 + p + (U[h].traits.includes(t) ? 1.5 : 0); if ((p >= 3 || s > 6) && (!top || s > top[0])) top = [s, t]; }
       return (top ? T[top[1]].name + ' ' : '') + nomU(h);
     }
-    const etoileMoy = (h, i, L, tenu) => { const s = tenu ? FO.HO[L][i] : FO.ste(L, h)[i]; return s >= 2.5 ? 3 : s >= 1.45 ? 2 : 1; };
+    /* Étoiles d'une compo sur mesure : 3 seulement pour des unités à 1, 2 ou 3 PO que les joueurs de ce porteur
+       montent vraiment, et seulement si le porteur en fait partie : on ne relance pas pour un tank seul. */
+    function etoilesDe(h, b, L, tenus) {
+      const s = i => (tenus.has(i) ? FO.tenu(L, h) : FO.ste(L, h))[i], cib = b.filter(i => FO.cost[i] <= 3 && s(i) >= 2.45), ok = cib.includes(h);
+      return i => ok && cib.includes(i) ? 3 : s(i) >= 1.5 ? 2 : 1;
+    }
     const CONF = FO.F.conf || .3, memoS = new Map();
     // la compo de ma bibliothèque qui sert de repère à un carry : sa place réelle, son début, ses habitudes
     const repere = h => { const u = FO.UL[h]; return C.filter(c => !c.mesure && (c.mainU === u || c.q === u || c.aussi?.includes(u) || c.F.get(u)?.role === 'carry')).sort((a, b) => (b.mainU === u) - (a.mainU === u) || a.y - b.y)[0]; };
@@ -466,33 +506,48 @@
       const s0 = FO.score(L, h, b), r0 = ref && ref.L === L && ref.ix.includes(h) ? FO.score(L, h, ref.ix) : FO.F.m[L] / 100 + .1;
       const y = clamp((ref ? place(ref) + (ref.mainU === u ? 0 : .15) : 4.45) + CONF * (s0 - r0), 3.4, 6);
       const its = i => (D.trios?.[FO.UL[i]]?.[0]?.[0] || U[FO.UL[i]].best || []).slice(0, 3);
-      const c = {id: 'x-' + b.slice().sort((a, z) => a - z).join('.') + '-' + h, src: 'mesure', mesure: true, title: titre(u, us), style: ref?.style || 'fast8', main: u, y: Math.round(y * 100) / 100,
-        tier: rangDe(y), trend: 0, final: b.map(i => [FO.UL[i], etoileMoy(h, i, L, tenus.has(i)), tenus.has(i) ? its(i) : []]),
+      const et = etoilesDe(h, b, L, tenus), final = b.map(i => [FO.UL[i], et(i), tenus.has(i) ? its(i) : []]), plan = EC.planDe(final, u, FO.ids([...tenus]), ref?.plan);
+      const c = {id: 'x-' + b.slice().sort((a, z) => a - z).join('.') + '-' + h, src: 'mesure', mesure: true, title: titre(u, us), style: plan.style, plan, main: u, y: Math.round(y * 100) / 100,
+        tier: rangDe(y), trend: 0, final,
         early: ref?.early || [], e45: ref?.e45, e67: ref?.e67, pres: Object.fromEntries(us.map(x => [x, .8])), its: ref?.its || [], emb: ref ? {...ref.emb, act: {}} : null, pos: {}, cid: null, cl: null, cont: ref?.cont, ref: ref?.id, vars: [], prog: ref?.prog ? {...ref.prog, moi: null, final: {}} : null, carousel: ref?.carousel || [], alt: []};
       preparer(c); profil(c); return c;
     }
     /* Chemin d'une compo sur mesure, de la fin vers le début : à chaque niveau on enlève une unité, on
        remplace celles qu'on ne peut pas encore avoir, et on garde ce qui sert à la fin et ce que tu as déjà. */
-    const CHER = {7: [3, 0, 9], 6: [1, 0, 3], 5: [0, 0, 2], 4: [0, 0, 1]};      // unités à 4, 5 et 3 PO, au plus
+    // unités à 4, 5 et 3 PO, au plus, selon le plan : ce que montrent les vraies parties
+    const CHER = {0: {7: [2, 0, 3], 6: [0, 0, 2], 5: [0, 0, 1], 4: [0, 0, 0]}, 3: {7: [1, 0, 5], 6: [0, 0, 3], 5: [0, 0, 2], 4: [0, 0, 1]}, 1: {7: [1, 0, 3], 6: [0, 0, 2], 5: [0, 0, 1], 4: [0, 0, 0]}}; CHER[2] = CHER[1];
+    // à quel point i peut porter les objets de h en attendant : même type de dégâts d'abord, jamais un tank
+    const role = i => U[FO.UL[i]].role || '', attend = (h, i) => FO.tank[i] ? 0 : (/magique/.test(role(i)) === /magique/.test(role(h)) ? 1 : 0) + (role(i).split(' ')[0] === role(h).split(' ')[0] ? .5 : 0) + .1 * Math.min(3, FO.cost[i]) + (FO.port[i] < 9 ? .5 : 0);
+    /* Les objets ne changent de mains que si leur porteur quitte le plateau : pour les récupérer, il faut le vendre. */
+    function garderPorteur(c) {
+      if (!c.por || !c.prog?.moi) return; let p = null;
+      for (let L = 4; L <= 8; L++) { const b = c.prog.moi[L]?.[0]; if (!b) continue; const q = c.por[L] || c.mainU;
+        if (q !== c.mainU && p && p !== q && b.includes(p) && attend(c.h, FO.ui.get(p)) >= 1) c.por[L] = p;
+        p = c.por[L] || q; }
+    }
+    // combien d'unités il manque sur ce plateau pour débloquer celles qu'il contient et que tu n'as pas
+    const dur = (b, own, tot) => FO.bloquees(b, tot).reduce((s, x) => s + (own.has(x[0]) ? 0 : x[2]), 0);
     function chemin(c, S = RIEN, lots = []) {
-      const fin = new Set(c.ix), own = new Set(S.own.map(o => FO.ui.get(o.u))), emb = lots.length ? FO.emb(lots.map(([i, k]) => [EMB[i], k])) : null, k = FO.cost;
-      const trop = (b, L) => { const [n4, n5, n3] = CHER[L], l = [...b].sort((x, y) => k[y] - k[x]), a = l.filter(u => k[u] >= 5).slice(n5), d = l.filter(u => k[u] === 4).slice(n4), e = l.filter(u => k[u] === 3).slice(n3); return [...a, ...d, ...e]; };
-      const pool = FO.UL.map((u, i) => i).filter(i => k[i] <= 3 && !FO.interdit.has(i) && !U[FO.UL[i]].unlock), libre = (b, L) => { const n3 = b.filter(u => k[u] === 3).length; return pool.filter(u => !b.includes(u) && (k[u] < 3 || n3 < CHER[L][2])); };
-      const val = (b, L) => FO.combats(L, b, emb) + b.reduce((s, u) => s + (fin.has(u) ? {7: .07, 6: .035, 5: .02, 4: .015}[L] : 0) + (own.has(u) ? .025 : 0), 0);      // plus on approche de la fin, plus on garde les unités finales
-      const met = (b, L) => { let m = null, v = -9; for (const u of libre(b, L)) { if (FO.manque(u, b)) continue; const x = val([...b, u], L); if (x > v) { v = x; m = u; } } return m == null ? null : [...b, m]; };
+      const fin = new Set(c.ix), own = new Set(S.own.map(o => FO.ui.get(o.u))), emb = lots.length ? FO.emb(lots.map(([i, k]) => [EMB[i], k])) : null, k = FO.cost, max = CHER[c.reroll];
+      // unités qu'on relance : sur le plateau dès le niveau où on les cherche
+      const vise = L => new Set([...c.cherche].filter(([u, l]) => c.reroll && L >= l).map(x => FO.ui.get(x[0])));
+      const trop = (b, L) => { const [n4, n5, n3] = max[L], v = vise(L), l = [...b].filter(u => !own.has(u)).sort((x, y) => v.has(y) - v.has(x) || k[y] - k[x]), a = l.filter(u => k[u] >= 5).slice(n5), d = l.filter(u => k[u] === 4).slice(n4), e = l.filter(u => k[u] === 3).slice(n3); return [...a, ...d, ...e]; };
+      const pool = FO.UL.map((u, i) => i).filter(i => k[i] <= 3 && !FO.interdit.has(i) && (!U[FO.UL[i]].unlock || FO.F.tot.some(x => x[0] === i))), libre = (b, L) => { const n3 = b.filter(u => k[u] === 3).length; return pool.filter(u => !b.includes(u) && (k[u] < 3 || n3 < max[L][2] || own.has(u))); };
+      const val = (b, L) => FO.combats(L, b, emb) + b.reduce((s, u) => s + (fin.has(u) ? {7: .07, 6: .035, 5: .02, 4: .015}[L] : 0) + (own.has(u) ? .025 : 0) + (k[u] <= 2 && c.cherche.has(FO.UL[u]) ? .04 : 0), 0) + (b.includes(c.h) ? 0 : .04 * Math.min(1.8, Math.max(...b.map(u => attend(c.h, u)))) - (b.some(u => !FO.tank[u] && /magique/.test(role(u)) === /magique/.test(role(c.h))) ? 0 : .06));      // plus on approche de la fin, plus on garde les unités finales ; et on joue les 1 et 2 PO qu'on monte 3 étoiles
+      const met = (b, L) => { let m = null, v = -9; for (const u of libre(b, L)) { if (!own.has(u) && FO.manque(u, b, L <= 6)) continue; const x = val([...b, u], L) - .3 * dur([...b, u], own, L <= 6); if (x > v) { v = x; m = u; } } return m == null ? null : [...b, m]; };
       let lit = [{b: c.ix.slice(0, 8), s: 0, l: {}}];
       for (const L of [7, 6, 5, 4]) {
-        const next = new Map();
+        const next = new Map(), tenir = vise(L);
         for (const e of lit) {
-          const h = trop(e.b, L), base = e.b.filter(u => !h.includes(u)), essais = h.length ? [base] : e.b.map(x => e.b.filter(u => u !== x));
+          const h = trop(e.b, L), base = e.b.filter(u => !h.includes(u)), essais = h.length ? [base] : e.b.filter(x => !tenir.has(x)).map(x => e.b.filter(u => u !== x));
           // une unité qui n'est là que grâce à une autre (Tibbers sans Annie) part avec elle
-          for (let b of essais) { b = b.filter(u => !FO.manque(u, b)); while (b && b.length < L) b = met(b, L); if (!b) continue; if (b.length > L) b = b.slice().sort((x, y) => val(b.filter(u => u !== y), L) - val(b.filter(u => u !== x), L)).slice(0, L);
-            for (const x of [null, ...b]) { const z = x == null ? b : met(b.filter(u => u !== x), L); if (!z) continue; const neuf = z.filter(u => !e.b.includes(u)).length, s = e.s + val(z, L) - .02 * neuf, q = z.slice().sort((p, r) => p - r).join(); if (!next.has(q) || next.get(q).s < s) next.set(q, {b: z, s, l: {...e.l, [L]: z}}); } }
+          for (let b of essais) { b = b.filter(u => own.has(u) || tenir.has(u) || !FO.manque(u, b, L <= 6)); while (b && b.length < L) b = met(b, L); if (!b) continue; if (b.length > L) b = b.slice().sort((x, y) => tenir.has(y) - tenir.has(x) || val(b.filter(u => u !== y), L) - val(b.filter(u => u !== x), L)).slice(0, L);
+            for (const x of [null, ...b.filter(x => !tenir.has(x))]) { const z = x == null ? b : met(b.filter(u => u !== x), L); if (!z) continue; const neuf = z.filter(u => !e.b.includes(u)).length, s = e.s + val(z, L) - .02 * neuf - .3 * dur(z, own, L <= 6), q = z.slice().sort((p, r) => p - r).join(); if (!next.has(q) || next.get(q).s < s) next.set(q, {b: z, s, l: {...e.l, [L]: z}}); } }
         }
         lit = [...next.values()].sort((a, b) => b.s - a.s).slice(0, 8); if (!lit.length) return null;
       }
       const l = {...lit[0].l, 8: c.ix}, moi = {}, por = {};
-      for (const L in l) { const b = l[L]; moi[L] = [FO.ids(b), L <= 6 ? clamp(FO.combats(+L, b, emb), .1, .95) : c.yE || c.y]; por[L] = b.includes(c.h) ? c.mainU : FO.UL[b.filter(u => !FO.tank[u] && FO.port[u] < 9).sort((x, y) => FO.port[x] - FO.port[y])[0]]; }
+      for (const L in l) { const b = l[L]; moi[L] = [FO.ids(b), L <= 6 ? clamp(FO.combats(+L, b, emb), .1, .95) : c.yE || c.y]; por[L] = b.includes(c.h) ? c.mainU : FO.UL[b.filter(u => !FO.tank[u]).sort((x, y) => attend(c.h, y) - attend(c.h, x))[0]]; }
       return {moi, por};
     }
     // avec tes emblèmes, une compo sur mesure vaut mieux que sa place « à nu » : c'est cette place-là qu'on affiche
@@ -508,8 +563,10 @@
       const cand = FO.F.car.map(h => { const u = FO.UL[h], ref = repere(h); return {h, u, s: (ref ? place(ref) : 4.5) + .8 * gainPorteur(u, l) - .3 * Math.log(attrait(u, l)) - (own.has(h) ? .2 : 0) - (U[u].traits.some(t => ts.has(t)) ? .1 : 0)}; })
         .filter(x => U[x.u].cost <= 4).sort((a, b) => a.s - b.s).slice(0, 4), out = [];
       for (const x of cand) {
-        const r = FO.cherche(8, x.h, {emb, bonus, prud: .7, extra: b => .8 * valeurV2(b, lots) + gache(b, lots), tours: 5, traits: new Set([...ts, ...U[x.u].traits].map(t => FO.ti.get(t)))})[0];
-        if (r) out.push(avecEmblemes(compose(x.h, r.b, 8, emb), lots));
+        const r = FO.cherche(8, x.h, {emb, bonus, prud: .7, extra: b => .8 * valeurV2(b, lots) + gache(b, lots) + .4 * dur(b, own), tours: 5, traits: new Set([...ts, ...U[x.u].traits].map(t => FO.ti.get(t)))})[0];
+        if (!r || dur(r.b, own)) continue;           // une unité qu'on ne pourrait jamais débloquer : pas de compo
+        const c = compose(x.h, r.b, 8, emb);         // un porteur à 1, 2 ou 3 PO qu'on ne monte pas 3 étoiles ne porte pas une fin de partie
+        if (FO.cost[x.h] > 3 || c.F.get(x.u).t === 3) out.push(avecEmblemes(c, lots));
       }
       if (memoS.size > 200) memoS.clear();
       memoS.set(cle, out); return out;
@@ -554,7 +611,7 @@
       const z = w.reduce((a, b) => a + b, 0) || 1;
       const lots = lotsE;
       out.forEach((o, i) => { o.w = w[i] / z; o.rang = i + 1; o.av = avec(o.c, lots, S.rank); o.plan = S.sansMesure ? null : planEmblemes(o.c, lots, S);
-        if (o.c.mesure && !S.sansMesure) { const x = chemin(o.c, S, lots); if (x) { o.c.prog = {...(o.c.prog || {time: {}, rolls: {}, final: {}}), moi: x.moi}; o.c.por = x.por; } } });
+        if (o.c.mesure && !S.sansMesure) { const x = chemin(o.c, S, lots); if (x) { o.c.prog = {...(o.c.prog || {time: {}, rolls: {}, final: {}}), moi: x.moi}; o.c.por = x.por; garderPorteur(o.c); } } });
       return out;
     }
     // où en est-on sur ce plan ? (uniquement d'après ce que tu as)
@@ -571,7 +628,8 @@
     }
     // effet des étoiles : mesuré par le simulateur de combats, unité par unité
     const bonusEtoile = o => (o.s === 3 ? (ET[o.u]?.[1] ?? .13) : o.s === 2 ? (ET[o.u]?.[0] ?? .055) : 0) + (o.eq ? .03 : 0) + .006 * Math.min(4, U[o.u].cost);
-    const TAILLE = {2: [4, 5], 3: [6], 4: [8]};
+    // taille du plateau à poser : celle du plan de l'option la plus probable (un reroll 2 PO est encore niveau 6 à 4-2)
+    const taille = (stage, opts) => stage === 2 ? [4, 5] : [niveau(opts[0]?.c || C[0], stage)];
     function meilleur(own, taille, plan, lots) {
       const val = o => bonusEtoile(o) + (plan ? plan(o.u) : 0);
       const pool = own.length > 13 ? own.slice().sort((a, b) => val(b) - val(a)).slice(0, 13) : own;
@@ -593,12 +651,13 @@
       // le modèle de combat n'est fiable qu'aux niveaux 4-5 : dès le stage 3, ce sont les plateaux
       // réellement joués dans tes options qui décident (un peu aussi au stage 2, à valeur égale)
       const pp = {2: .04, 3: .5, 4: .5}[S.stage], plan = u => pp * opts.reduce((s, x) => s + x.w * (P[S.stage].get(x.c)[u] || 0), 0);
-      const lots = lotsDe(S), [a, b] = TAILLE[S.stage], m = meilleur(S.own, a, plan, lots); if (!m) return null;
+      const lots = lotsDe(S), [a, b] = taille(S.stage, opts), m = meilleur(S.own, a, plan, lots); if (!m) return null;
       const board = m.us.map(o => o.u); let plus = null, v2 = null, autre = null;
       if (b) { const m2 = meilleur(S.own, b, plan, lots); if (m2 && m2.us.length > m.us.length) { const e = m2.us.find(o => !board.includes(o.u)); if (e && m2.us.filter(o => board.includes(o.u)).length === m.us.length) { plus = e.u; v2 = m2.v; } else { autre = m2.us.map(o => o.u); v2 = m2.v; } } }
       const reste = S.own.filter(o => !board.includes(o.u) && o.u !== plus && !autre?.includes(o.u)).map(o => {
         const pour = opts.filter(x => indiceUnite(x.c, o.u, S.stage) > .3).map(x => x.rang);
-        return {u: o.u, s: o.s, pour, garder: pour.length > 0 || o.s >= 2};
+        // ce qui ne sert aucune option bloque de l'or : on ne garde qu'une unité 2 étoiles tant que le cap n'est pas choisi
+        return {u: o.u, s: o.s, pour, garder: pour.length > 0 || o.s >= 2 && (S.stage === 2 || S.stage === 3 && U[o.u].cost >= 3)};
       });
       // où poser ses emblèmes tout de suite, et ce qu'ils activent (ils se récupèrent en vendant l'unité)
       const tout = [...board, ...(plus ? [plus] : [])], pris = [], emb = lots.map(([i, k]) => {
@@ -610,15 +669,17 @@
         const autre = !sur.length && !T[t].stars ? Math.max(0, ...EM.paliers[t].map(p => p[0]).filter(x => x > av && x <= av + k)) : 0;
         return {i, t, k, n, sur, s, s5, autre, manque: (z => Math.min(...EM.paliers[t].map(p => p[0]).filter(x => x > z)) - z)(sur.length ? ap : av + k)};
       });
-      return {board, plus, autre, emb, v: m.v, v2, garder: reste.filter(x => x.garder), vendre: reste.filter(x => !x.garder)};
+      return {board, plus, autre, emb, niv: b ? `${a}-${b}` : String(a), v: m.v, v2, garder: reste.filter(x => x.garder), vendre: reste.filter(x => !x.garder)};
     }
 
     /* ------------------------------------------------- shop : quoi ramasser */
-    const NB = {}; for (const u of ALLU) if (!U[u].unlock) NB[U[u].cost] = (NB[U[u].cost] || 0) + 1;
-    function chance(u, stage) {      // chance de voir l'unité au moins une fois, sans relancer
-      const c = U[u].cost; let p = 1;
-      for (const [L, n] of R.boutiques[stage]) p *= Math.pow(1 - (R.odds[L][c - 1] || 0) / 100 / (NB[c] || 12), 5 * n);
-      return 1 - p;
+    // chance de voir l'unité au moins une fois d'ici la prochaine grande décision, en suivant le plan de l'option
+    // (un shop par manche, plus les relances prévues à ce moment-là)
+    const chanceDans = (c, u, stage) => EC.trouver(U[u].cost, 1, EC.boutiques(c.plan, EC.DEBUT[stage], EC.rang(R.jusqua[stage])));
+    const TYPE = {plan: EC.type('fast8')};
+    function chance(u, stage, opts) {
+      if (!opts?.length) return chanceDans(TYPE, u, stage);
+      const z = opts.reduce((s, y) => s + (y.w ?? 1), 0) || 1; return opts.reduce((s, y) => s + (y.w ?? 1) / z * chanceDans(y.c, u, stage), 0);
     }
     const COUT_MAX = {2: 3, 3: 4, 4: 5};
     // options que cette unité sert vraiment, à ce stage
@@ -626,22 +687,24 @@
     function achats(S, opts, n = 8, sansTempo = false) {
       const own = new Map(S.own.map(o => [o.u, o])), lots = lotsDe(S), out = [];
       for (const u of ALLU) {
-        const x = U[u]; if (x.cost > COUT_MAX[S.stage] || x.unlock) continue;
-        const o = own.get(u); if (o && o.s >= 3) continue;
-        const p = chance(u, S.stage); if (p < .04) continue;
-        let g = 0; const pour = [];
+        const x = U[u]; const o = own.get(u); if (x.cost > COUT_MAX[S.stage] || x.unlock && !o) continue;
+        if (o && o.s >= 3) continue;
+        const p = chance(u, S.stage, opts); if (p < .05) continue;
+        let g = 0, but = 0; const pour = [];
         for (const y of opts) {
           let i = indiceUnite(y.c, u, S.stage), pr = P[S.stage].get(y.c)[u] || 0; const f = y.c.F.get(u);
           if (y.plan && S.stage > 2) { if (y.plan.plus.includes(u)) { i = Math.max(i, .7); pr = Math.max(pr, .6); } else if (y.plan.moins.includes(u)) pr *= .4; }   // plateau adapté aux emblèmes
           if (i < .15 || pr < .12) continue;
+          // étoiles utiles dans cette option : au-delà, un exemplaire de plus ne sert à rien
+          const vise = f ? f.t : 2; if (o && o.s >= vise) continue;
           let v = i * Math.sqrt(pr) * (f && f.role !== 'unit' ? 1.25 : 1);
           if (o) v *= f && f.t >= 3 ? .8 : .55;          // déjà possédée : on cherche les étoiles
-          g += v * (.35 + y.w); if (v > .12) pour.push(y.rang);
+          g += v * (.35 + y.w); if (v > .12) { pour.push(y.rang); but = Math.max(but, vise); }
         }
         let tempo = 0;
         if (!sansTempo && !o && S.own.length >= 3 && S.stage === 2) { const m = meilleur([...S.own, {u, s: 1}], Math.min(5, S.own.length + 1), null, lots); const r = meilleur(S.own, Math.min(5, S.own.length), null, lots); if (m && r && m.us.some(z => z.u === u)) tempo = Math.max(0, victoires(m.us.map(z => z.u), lots) - victoires(r.us.map(z => z.u), lots) - ((FB[5] || 0) - (FB[4] || 0)) * (m.us.length > r.us.length ? 1 : 0)); }
         const s = (g + 2.2 * tempo) * Math.pow(p, .35);
-        if (s > .08) out.push({u, s, p, pour, tempo: tempo > .035, double: !!o});
+        if (s > .08) out.push({u, s, p, pour, but, tempo: tempo > .035, double: !!o});
       }
       return out.sort((a, b) => b.s - a.s).slice(0, n);
     }
@@ -651,7 +714,7 @@
     function deblocages(x, S) {
       const own = new Set(S.own.map(o => o.u)), c = x.c, out = [];
       for (const u of ALLU) {
-        const y = U[u]; if (!y.unlock || own.has(u)) continue;
+        const y = U[u]; if (!y.unlock || own.has(u) || S.stage > 2 && TOTSEUL.has(u)) continue;
         const f = c.F.get(u), pr = P[S.stage].get(c)[u] || 0;
         if (!f && pr < .2) continue;
         const txt = nrm(y.unlock);
@@ -712,7 +775,7 @@
       const own = new Set(S.own.map(o => o.u));
       for (const u of ALLU) {
         const x = U[u]; if (own.has(u) || x.cost > COUT_MAX[S.stage]) continue;
-        essai({...S, own: [...S.own, {u, s: S.stage === 2 && x.cost <= 2 ? 2 : 1}]}, {k: 'u', id: u, s: S.stage === 2 && x.cost <= 2 ? 2 : 1}, x.unlock ? .15 : chance(u, S.stage));
+        essai({...S, own: [...S.own, {u, s: S.stage === 2 && x.cost <= 2 ? 2 : 1}]}, {k: 'u', id: u, s: S.stage === 2 && x.cost <= 2 ? 2 : 1}, x.unlock ? .15 : chance(u, S.stage, opts));
       }
       for (const k of COMPOSANTS) essai({...S, comp: {...S.comp, [k]: (S.comp[k] || 0) + 1}}, {k: 'c', id: k}, .3);
       return [...by.values()].map(e => ({...e, par: e.par.sort((a, b) => a.rang - b.rang).slice(0, 4)})).sort((a, b) => b.s * (b.m.note + .2) - a.s * (a.m.note + .2)).slice(0, 4);
@@ -793,7 +856,8 @@
         .map(x => ({...x, v: rangEmb(x.c, S, lots), av: avec(x.c, lots, S.rank)})).sort((a, b) => b.v - a.v)).slice(0, n);
     }
 
-    return {chemin, avec, avecEmblemes, G, force, sertA, trouver, compose, surMesure, repere, titre, place, construire, valeurV2, Y0, K, KE, EMB, EM, OUTILS, structure, construire, equipiers, gainPorteur, attrait, vus, listeDe, carrysDe, lotsDe, ajoute, impact, planEmblemes, profitent, ensemble, porteurs, C, BASE, P, Q, note, stats, evaluer, classer, options, etat, visible, memeFamille, plateau, victoires, meilleur, achats, chance,
+    C.forEach(garderPorteur);
+    return {chemin, avec, avecEmblemes, G, force, sertA, trouver, compose, surMesure, repere, titre, place, construire, valeurV2, Y0, K, KE, EMB, EM, OUTILS, structure, construire, equipiers, gainPorteur, attrait, vus, listeDe, carrysDe, lotsDe, ajoute, impact, planEmblemes, profitent, ensemble, porteurs, buts, retard, niveau, etoileA, TOTSEUL, EC, C, BASE, P, Q, note, stats, evaluer, classer, options, etat, visible, memeFamille, plateau, victoires, meilleur, achats, chance,
       deblocages, objets, porteur, pivots, ouvertures, preuve, sert, confiance, augment, indiceUnite, ptsAugment, ROLE_W, COMPOSANTS, MOMENT, COUT_MAX, O,
       _profil(cid, e45) { for (const c of C) if (c.cid === cid) { c.e45 = e45; profil(c); } }};
   };

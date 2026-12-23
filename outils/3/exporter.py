@@ -110,9 +110,10 @@ class Export:
         hold = self.b.porteurs(c)
         car = [i for i in hold if not J.tank[i]]
         second = next((i for i in car if i != h), None)
-        ste = A.ste(L0, h)
-        et = {i: float(A.etoile[L0][1][i] if i in hold else ste[i]) for i in b0}
-        etl = lambda i: 3 if et[i] >= 2.5 else 2 if et[i] >= 1.45 else 1
+        # étoiles à viser : 3 seulement pour les unités qu'on relance, 2 si au moins la moitié des vraies parties y arrivent
+        E = {i: c["etoiles"].get(i) or self.b.etoile(c, i) for i in b0}
+        # (une unité à 5 PO suffit à 1 étoile : la doubler demande une cinquantaine de PO au niveau 9)
+        etl = lambda i: 3 if i in c["cibles"] else 2 if E[i][0] + E[i][1] >= (.7 if J.cost[i] == 5 else .5) else 1
         R = self._reels(q, c["noyau"], (7, 8, 9, 10))
         fin = [r for r in R if r[0] >= 8] or R
         z = sum(r[2] for r in fin) or 1
@@ -128,10 +129,14 @@ class Export:
             l9 += [i for i in ent if i not in l9]
             caps += [(UL[a], UL[b]) for a, b in zip(sor, ent)]
             avant = s
-        reroll = J.cost[q] <= 3 and A.etoile[8][1][q] >= 2.5 and J.cost[h] < 5
-        # Fast 9 si la compo n'est finie qu'au 9 : 8 joueurs sur 10 y sont montés dans les vraies parties
-        haut = sum(n for L, (n, _) in c["reel"].items() if L >= 9) / max(1, c["n"])
-        style = f"reroll{J.cost[q]}" if reroll else "fast9" if L0 == 9 or c["n"] >= 300 and haut >= .8 else "fast8" if J.cost[h] == 4 else "std"
+        plan = self.b.eco.plan(c["style"], [(k, w) for k, w, _ in gr], [UL[i] for i in c["cibles"]])
+        # ce qu'on cherche au niveau 8 (les 4 PO) et au niveau 9 (les 5 PO) quand on ne relance pas avant
+        if not c["c"]:
+            four = sorted((i for i in b0 if J.cost[i] == 4 and etl(i) == 2), key=lambda i: (i != h, i not in hold, -E[i][0]))[:3]
+            cinq = [i for i in b0 if J.cost[i] == 5]
+            plan["ou"] = [[L, n, [UL[i] for i in (four if L == 8 else cinq)]] for L, n, _ in plan["ou"]]
+        plan["buts"] = [[UL[i], etl(i), round(E[i][1] if etl(i) == 3 else E[i][0] + E[i][1], 2), int(E[i][2])]
+                        for i in (c["cibles"] or [i for i in b0 if J.cost[i] >= 4 and i in hold[:3]])]
         its, alt = [], []
         fait = {}
         for i in hold[:4]:
@@ -150,26 +155,25 @@ class Export:
                     rec[r] += (3, 1.5, 1.5)[k]
         tier = next((t for t, s in SEUILS.items() if c["y"] <= s), "C")
         p45, p67 = self._debut(c)
-        chemin = {str(L): [[UL[i] for i in c["niv"][L]], self._proches(L, c)] for L in range(4, 11) if L in c["niv"]}
-        rolls, time = {}, {}
-        for k, w, _ in gr:
-            d = self.D[k]
-            for L, r in (d.get("rerolls") or {}).items():
-                if L.isdigit() and 4 <= int(L) <= 9 and (r.get("matches") or 0) > 50:
-                    rolls[L] = rolls.get(L, 0) + w * max(0, (r.get("rerolls") or 0) / r["matches"])
-        if gr:
-            for lv in self.D[gr[0][0]].get("levels") or []:
-                if lv.get("stage") and lv.get("round"):
-                    time[str(lv["level"])] = f'{lv["stage"]}-{lv["round"]}'
+        # un 5 PO précis se voit surtout au niveau 9 : qui prend sa place en attendant
+        cinq8 = [i for i in c["niv"][8] if J.cost[i] == 5]
+        reste = [i for i in c["niv"][8] if J.cost[i] < 5]
+        t = A.suite(8, h if h in reste else self.b.relais(h, reste), reste, 0, cinq=False) if cinq8 else None
+        dispo = [[UL[i] for i in cinq8], [UL[i] for i in t if i not in reste]] if t else None
+        # les niveaux que presque personne n'atteint avec ce plan ne sont pas montrés
+        zr = sum(n for n, _ in c["reel"].values()) or 1
+        part_ = lambda L: sum(n for K, (n, _) in c["reel"].items() if K >= L) / zr if c["n"] >= 300 else sum(v for K, v in plan["fin"].items() if int(K) >= L)
+        haut = max([L for L in range(L0, 11) if L == L0 or part_(L) >= (.1 if not c["c"] else .14)])
+        chemin = {str(L): [[UL[i] for i in c["niv"][L]], self._proches(L, c)] for L in range(4, haut + 1) if L in c["niv"]}
         # part des joueurs qui portent ce carry : chance qu'au moins un des sept autres le veuille
         part = A.nh[h] / max(1, sum(n for n, _ in [(sum(p), 0) for p in [self.pop_places()]]))
-        o = {"id": c["cle"], "src": "moi", "title": C.titre(J, UL[h], b0, UL[second] if second is not None else None), "style": style, "tier": tier,
+        o = {"id": c["cle"], "src": "moi", "title": C.titre(J, UL[h], b0, UL[second] if second is not None else None), "style": c["style"], "plan": plan, "tier": tier,
              "trend": 0, "diff": None, "slug": None, "main": UL[h], "final": final, "early": [UL[i] for i in c["niv"][4]],
              "lvl9": [UL[i] for i in l9], "caps": caps, "carousel": [r for r, _ in rec.most_common(4)], "augs": [], "augTypes": [], "tips": [],
              "alt": alt, "cid": c["cle"], "cl": gr[0][0] if gr and gr[0][2] >= .5 else None, "j": 1, "need": None, "needItem": None,
              "pos": self._placement(b0, hold, gr), "stats": c["places"], "lvlText": None, "og": None,
              "augTier": self._augments(gr), "pres": {UL[i]: round(v, 2) for i, v in pr.items() if v >= .06},
-             "vars": self._variantes(R), "prog": {"moi": chemin, "rolls": {L: round(v, 1) for L, v in rolls.items() if v >= .5}, "time": time,
+             "vars": self._variantes(R), "prog": {"moi": chemin, "attente": dispo,
                                                   "final": {str(L): [n, round(a, 2)] for L, (n, a) in c["reel"].items()}},
              "cont": round(1 - (1 - part) ** 7, 2), "evo": c["evo"], "its": its, "pro": [], "e45": p45, "e67": p67, "emb": self._emblemes(c, hold, etl),
              "y": round(c["y"], 2), "vrai": [round(c["vrai"], 2), c["n"]] if c["vrai"] else None, "calc": [round(c["mieux"], 2), round(c["rate"], 2), round(c["modele"], 2)], "noyau": [UL[i] for i in c["noyau"]], "q": UL[q],
@@ -327,7 +331,9 @@ class Export:
              "port": [cent(v) if p else 900 for v, p in zip(A.port, A.porte)],
              "PT": {int(i): creux(A.PT[i]) for i in range(len(J.UL)) if A.porte[i]},
              "seul": {int(h): [cent(v) for v in A.seul[h]] for h in car}, "manie": {int(h): [cent(v) for v in A.manie[h]] for h in car},
-             "hold": {L: [cent(v) for v in A.etoile[L][1]] for L in LV}, "ste": {L: {int(h): [cent(v) for v in A.ste(L, h)] for h in car} for L in LV},
+             "hold": {L: [cent(v) for v in A.etoile[L][1]] for L in LV}, "tenu": {L: {int(h): [cent(v) for v in A.tenu(L, h)] for h in car} for L in LV},
+             "rare": {int(h): [int(i) for i in np.flatnonzero(A.rare[h] & ~A.interdit)] for h in car}, "bloque": A.BLOQUE,
+             "cles": [[int(i), sorted(q), int(k)] for i, l in J.cles.items() for q, k in l], "tot": [[int(i), sorted(q), int(k)] for i, l in J.tot.items() for q, k in l], "ste": {L: {int(h): [cent(v) for v in A.ste(L, h)] for h in car} for L in LV},
              "paire": A.PAIRE, "lim": {L: {int(h): [A.lim[L, h]["n5"][1], A.lim[L, h]["n4"][1], *A.lim[L, h]["tank"], A.lim[L, h]["front"][0], int(A.lim[L, h]["gold"][1])] for h in car} for L in LV},
              "interdit": [int(i) for i in np.flatnonzero(A.interdit)], "doubles": J.doubles,
              "tank": [int(x) for x in J.tank], "front": [int(x) for x in J.front],
@@ -336,7 +342,7 @@ class Export:
              "deb": {"base": {L: round(1000 * E.base[L]) for L in E.LV}, "V": {L: [round(1000 * v) for v in E.V[L]] for L in E.LV},
                      "G": {L: [[i, [round(1000 * v) for v in r]] for i, r in enumerate(E.G[L]) if np.abs(r).max() > .002] for L in E.LV},
                      "DP": [[round(1000 * v) for v in E.DP[i, :i]] for i in range(len(J.UL))], "min": [int(x) for x in self.b.ch.min],
-                     "req": {int(i): sorted(int(x) for x in r) for i, r in self.b.ch.requis.items()}, "vu": {L: [round(1000 * v) for v in E.vu[L]] for L in E.LV}}}
+                     "vu": {L: [round(1000 * v) for v in E.vu[L]] for L in E.LV}}}
         return o
 
     def objets(self):
@@ -360,16 +366,20 @@ class Export:
             # un plateau choisi par le calcul et jamais vu profite aussi de ses erreurs : marge de prudence
             return (n * w + 400 * (float(E.score(L, sorted(b))) - .03 * max(0, 1 - n / 300))) / (n + 400), n
 
+        trois = lambda b: sum(J.cost[i] >= 3 for i in b)
+        # faisable : le shop du niveau 4 ne donne presque pas de 3 PO, et une unité à débloquer demande ses équipiers
+        faisable = lambda d: trois(d[4]) == 0 and trois(d[5]) <= 1 and trois(d[6]) <= 2 and not any(J.bloquees(d[L], True) for L in (4, 5, 6))
+
         def note(d):
             g = [gagne(L, d[L]) for L in (4, 5, 6)]
             s = .45 * g[0][0] + .35 * g[1][0] + .2 * g[2][0]
             s += .015 * sum(min(1, n / 400) for _, n in g)                       # déjà joué des centaines de fois
             s -= .03 * (len(set(d[4]) - set(d[5])) + len(set(d[5]) - set(d[6])))  # unités jetées en route
-            return s - .025 * sum(J.cost[i] >= 3 for i in d[4]) - .02 * max(0, sum(J.cost[i] >= 3 for i in d[5]) - 1)   # rares au shop si tôt
+            return s
         cand = {}
         for c in self.b.cs:
             for v, d in c["ch"][:8]:
-                if not all(L in d for L in (4, 5, 6)):
+                if not all(L in d for L in (4, 5, 6)) or not faisable(d):
                     continue
                 cand.setdefault((d[4], d[5], d[6]), note(d))
         # les plateaux de départ réellement joués, reliés entre eux : une unité de plus par niveau, au pire un échange
@@ -385,6 +395,8 @@ class Export:
             for b4 in p4:
                 for b6 in p6:
                     d = {4: tuple(sorted(b4)), 5: tuple(sorted(b5)), 6: tuple(sorted(b6))}
+                    if not faisable(d):
+                        continue
                     cand.setdefault((d[4], d[5], d[6]), note(d))
         J_ = lambda a, b: len(set(a) & set(b)) / len(set(a) | set(b))
         comps = self.b.cs
@@ -427,18 +439,21 @@ class Export:
                     cnt[UL[i]] += 1 / 3
             nb = J.compte(UL[i] for i in p[1])
             tr = sorted(((k_, t) for t, k_ in nb.items() if k_ >= 2 and any(k_ >= x for x in J.T[t]["bps"])), reverse=True)
-            fort = sorted(p[1], key=lambda i: -E.V[5][i])
+            fort = sorted((i for i in p[1] if i in p[0]), key=lambda i: -E.V[5][i])       # le nom ne cite que des unités jouées dès le niveau 4
             noms = [(J.T[t[1]]["name"] + " " if t else "") + " / ".join(J.U[UL[i]]["name"].split(" (")[0] for i in q)
-                    for t in tr[:2] or [None] for q in [fort[:2], [fort[0], fort[2]], fort[1:3]]]
+                    for t in tr[:2] or [None] for f in [sorted(fort, key=lambda i: not (t and t[1] in J.U[UL[i]]["traits"]))]      # d'abord celles qui ont le trait cité
+                    for q in [f[:2], [f[0], f[2]], f[1:3]]]
             nom = next((z for z in noms if z not in {o["name"] for o in out}), noms[0])
             out.append({"b5": p[1], "prog0": p[0], "part": round(float(v), 3), "win": round(float(np.mean([x[2] for x in prog])), 3), "avg": 0, "n": sum(x[5] for x in prog), "name": nom,
                         "units": [[u, round(x, 2)] for u, x in cnt.most_common()],
                         "dest": [[c["cle"], round(float(a), 3), round(c["y"], 2), fin] for a, (g, fin, c) in zip(w, l)], "prog": prog, "aussi": []})
             if len(out) >= k:
                 break
-        for o in out:
+        for o in out:         # d'abord celles qui gagnent ET mènent à une compo forte : 10 combats sur 100 valent un tiers de place
+            s = sum(a for _, a, _, _ in o["dest"])
+            o["part"] = round(o["win"] + .3 * (4 - sum(a * y for _, a, y, _ in o["dest"]) / s), 3)
             del o["b5"], o["prog0"]
-        return out
+        return sorted(out, key=lambda o: -o["part"])
 
     # --------------------------------------------------------------------- méta
     def meta(self, ancien=None):
@@ -450,7 +465,7 @@ class Export:
         for (L, h), l in A.reel.items():
             if L not in (8, 9):
                 continue
-            ste, H = A.ste(L, h), A.etoile[L][1]
+            ste, H = A.ste(L, h), A.tenu(L, h)
             for b, N, *_ in sorted((x for x in l if len(x[0]) == L), key=lambda x: -x[1])[:60]:
                 b = np.array(b)
                 c = np.minimum(J.M[b].sum(0), 13)

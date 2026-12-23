@@ -558,3 +558,10 @@ button.sw:hover{background:#332a42}.sw .uc{width:34px;border-width:2px;border-ra
 .calc{display:grid;grid-template-columns:1fr auto;gap:3px 14px;font-size:13.5px;margin:4px 0 8px;max-width:420px}
 .calc b{text-align:right;font-variant-numeric:tabular-nums}.calc span b{text-align:left}.calc>:nth-last-child(-n+2){border-top:1px solid var(--line,#ffffff22);padding-top:4px}
 .dp{white-space:nowrap}
+/* plan de jeu d'une compo */
+.opt .ot .ml{white-space:normal}
+.plan{display:grid;gap:6px;border-left:3px solid var(--lime);padding:2px 0 2px 10px;font-size:13.5px;line-height:1.4}.plan p{margin:0}.plan b{margin-right:4px}.plan p.bad{color:var(--bad);font-weight:700}
+.plt{margin:0 0 8px}
+.od.pl td:first-child{text-align:left;font-weight:700;white-space:nowrap}.od.pl td i{display:inline-block;width:9px;height:9px;border-radius:3px;background:var(--cc);margin-right:5px}.od.pl th,.od.pl td{padding:5px 5px}
+.od.pl th,.od.pl td{white-space:nowrap}
+.od.pl th:last-child,.od.pl td:last-child{white-space:normal}

@@ -435,7 +435,7 @@ def main():
             sys.exit(f"Calcul des compos impossible pour l'instant : {e}. Réessaie dans un jour ou deux.")
         # patch tout frais ou source en panne : les compos de la dernière fois restent, le reste est à jour
         log(f"     ! calcul impossible ({e}) : je garde mes compos du {avant['meta'].get('calcul', avant['meta']['date'])}")
-        page = {k: avant[k] for k in ("comps", "openers", "debuts", "emblemes", "objets", "trios", "etoiles", "forces", "histo", "choix", "valeurs") if k in avant}
+        page = {k: avant[k] for k in ("comps", "openers", "debuts", "emblemes", "plans", "objets", "trios", "etoiles", "forces", "histo", "choix", "valeurs") if k in avant}
         meta.update({k: avant["meta"][k] for k in ("lignes", "bilan", "fiab", "niv", "calcul") if k in avant["meta"]})
         meta["date"] = avant["meta"]["date"]
 
