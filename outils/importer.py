@@ -3,7 +3,8 @@
 À lancer sur le PC après avoir modifié une Boussole :  python outils/importer.py
 Les dossiers d'origine sont seulement lus. Différences avec la version locale :
 pas de bouton de mise à jour, pas de textes de guides recopiés (un lien suffit),
-pas de référencement par les moteurs de recherche.
+pas de référencement par les moteurs de recherche. La version 1 du site a en plus
+la copie du code d'équipe, reprise de la version 2.
 """
 import os
 import re
@@ -16,12 +17,25 @@ DEPOT = os.path.dirname(ICI)
 PARENT = os.path.dirname(DEPOT)
 VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2"}
 FICHIERS = {"1": ["index.html", "style.css", "app.js"],
-            "2": ["index.html", "style.css", "app.js", "moteur.js", "regles.js"]}
+            "2": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js"]}
 SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py"]}
 
 RIOT = ("<p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni approuvé ni sponsorisé par Riot Games, "
         "et ne reflète pas ses opinions. Teamfight Tactics et ses images appartiennent à Riot Games, Inc.</p>")
 ERREUR = "Les données n'ont pas pu être chargées. Recharge la page dans un moment."
+
+
+# boutons « copier le code d'équipe » ajoutés à la version 1 : compo, variantes, niveaux
+COPIE_V1 = [
+    ("""<span class="pl">${st}${link}</span>""",
+     """<span class="pl">${st}${link}${CODE.bouton(D, [...c.F.keys()], c.title, 'Copier le code')}</span>"""),
+    ("""cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>""",
+     """cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}"""
+     """${CODE.bouton(D, us, `${c.title}, variante niveau ${L}`)}</div>"""),
+    ("""cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>""",
+     """cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}"""
+     """${x.lv === 'Cap max' ? '' : CODE.bouton(D, x.board.map(b => b[0]), `${c.title}, ${x.lv.toLowerCase()}`)}</div>"""),
+]
 
 
 def lire(p):
@@ -53,12 +67,16 @@ def page(s, v):
     s = remplacer(s, r"<p>Rien ne lit le jeu.*?</p>",
                   "<p>Rien ne lit le jeu : tu entres tes infos toi-même. Elles restent dans ton navigateur.</p>\n  "
                   + RIOT, True)
+    if v == "1":
+        s = remplacer(s, '<script src="app.js"></script>', '<script src="code.js"></script>\n<script src="app.js"></script>')
     return remplacer(s, '<script src="maj.js"></script>\n', "")
 
 
 def code(s, v):
     s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
     if v == "1":
+        for avant, apres in COPIE_V1:
+            s = remplacer(s, avant, apres)
         return remplacer(s, " : clique sur « Mettre à jour les données » pour récupérer le dernier patch.", ".")
     return remplacer(s, " jours : pense à mettre à jour.</b>", " jours.</b>")
 
@@ -82,6 +100,8 @@ def main():
         shutil.copytree(os.path.join(src, "data"), os.path.join(dst, "data"), dirs_exist_ok=True)
         n = alleger.alleger(os.path.join(dst, "data", "data.js"))
         print(f"version {v} : {n} textes de guides retirés")
+    ecrire(os.path.join(DEPOT, "site", "1", "code.js"), lire(os.path.join(PARENT, VERSIONS["2"], "code.js")))
+    alleger.reporter_codes(*(os.path.join(DEPOT, "site", v, "data", "data.js") for v in ("2", "1")))
 
 
 if __name__ == "__main__":

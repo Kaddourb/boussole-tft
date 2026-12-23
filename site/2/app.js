@@ -125,6 +125,7 @@
   /* ---------------------------------------------------------- morceaux communs */
   const traitBadges = c => c.tlist.map(x => `<span class="trb s${x.sty}" data-tt="${esc(x.t)}" data-tn="${x.n}"><i><img src="${esc(src('t/' + x.t + '.webp'))}" alt="${esc(T[x.t]?.name || '')}"></i><b>${x.n}</b></span>`).join('');
   const tierB = c => c.tier ? `<span class="tier t${esc(c.tier)}" title="Rang TFTAcademy">${esc(c.tier)}</span>` : '<span class="tier tM" title="Compo sans guide d\'expert">–</span>';
+  const cop = (us, nom, texte) => window.CODE ? CODE.bouton(D, us, nom, texte) : '';
   const guide = c => c.slug ? `<a class="lnk" href="https://tftacademy.com/tierlist/comps/${encodeURIComponent(c.slug)}" target="_blank" rel="noopener">Guide TFTAcademy ↗</a>`
     : '<a class="lnk" href="https://www.metatft.com/comps" target="_blank" rel="noopener">MetaTFT ↗</a>';
   function roleLabels(c) {          // « carry 1 », « carry 2 », « tank 1 »… dans l'ordre de priorité des objets
@@ -198,7 +199,7 @@
         pr ? `Parties lancées comme la tienne (${pr.need} unités en commun) et finies ici : place moyenne ${nf(pr.avg, 2)}.` : '',
         c.cont != null ? `Contestée dans ${pc(c.cont)} des parties${c.cont >= .45 ? ' : regarde les autres plateaux avant de t\'engager' : ''}.` : '',
         o.var.length ? `Même départ pour : ${o.var.map(v => esc(v.c.title)).join(', ')}.` : ''].filter(Boolean).join(' ')}</p>
-      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise celle-là'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche complète</button>${guide(c)}</div>
+      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise celle-là'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche complète</button>${cop([...c.F.keys()], c.title, 'Copier le code')}${guide(c)}</div>
     </article>`;
   }
   function viewCap() {
@@ -222,17 +223,19 @@
     if (!L.length) return '<div class="empty">Pas assez de données pour regrouper les débuts de partie. Relance la mise à jour.</div>';
     const id2 = new Map(X.opts.map(o => [o.c.id, o.rang]));
     return `<div class="rh"><h2>${h && L[0].m >= .35 ? 'Ton départ ressemble à : ' + esc(L[0].f.name) : 'Les débuts de partie qui existent vraiment'}</h2>
-      <p class="lead">${D.debuts.n.toLocaleString('fr-FR')} manches réelles aux niveaux 4 et 5, regroupées par ressemblance. Pour chaque départ : sa solidité en combat, et les compos où les joueurs l'emmènent.</p></div>
-      <div class="ouvs">${L.map(({f, m, ont}) => {
-        const mine = new Set(ont), d = f.win - moy;
+      <p class="lead">Quoi poser au niveau 4, qui ajouter au 5, puis au 6, et où ça mène. Ce sont de vrais plateaux, tirés de ${D.debuts.n.toLocaleString('fr-FR')} manches de début de partie.</p></div>
+      <div class="ouvs">${L.map(({f, m}) => {
+        const tiens = X.own, d = f.win - moy;
         return `<article class="ouv${h && m >= .5 ? ' first' : ''}">
           <div class="ouh"><strong>${esc(f.name)}</strong>${h && m >= .2 ? `<span class="mt2">${pc(m)} comme toi</span>` : ''}
             <span class="ps2"><b class="${d > .04 ? 'good' : d < -.04 ? 'bad' : ''}">${pc(f.win)}</b> combats gagnés</span><span class="ps2"><b>${pc(f.part)}</b> des départs</span></div>
-          <div class="oub"><div class="bd big">${f.units.slice(0, 8).map(([u, p]) => `<span class="cu${mine.has(u) ? ' have' : ''}" style="opacity:${mine.has(u) ? 1 : (.45 + .55 * p).toFixed(2)}">${tile(u, {have: mine.has(u), alt: '', lock: true})}<span class="un">${esc(shortName(u))}</span><span class="fq">${pc(p)}</span></span>`).join('')}</div>
+          <div class="oub"><div class="oup">${f.prog.map(([lv, us, win, plus, moins]) => { const e = win - (D.debuts.moy?.[lv] || win); return `<div class="opl"><div class="opn"><b>Niv. ${lv}</b><span class="${e > .04 ? 'good' : e < -.04 ? 'bad' : ''}" title="Combats gagnés avec ce plateau. Moyenne au niveau ${lv} : ${pc(D.debuts.moy?.[lv] || win)}">${pc(win)}</span></div>
+            <div class="bd big">${us.map(u => `<span class="cu${tiens.has(u) ? ' have' : ''}">${tile(u, {have: tiens.has(u), alt: '', lock: true, cls: plus.includes(u) ? 'new' : ''})}<span class="un" data-tu="${esc(u)}">${esc(shortName(u))}</span></span>`).join('')}${cop(us, `${f.name}, niveau ${lv}`)}</div>${moins.length ? `<p class="sn">${esc(moins.map(court).join(', '))} sort du plateau.</p>` : ''}</div>`; }).join('')}
+            ${f.aussi.length ? `<p class="sn">Souvent joués aussi dans ce départ : ${esc(f.aussi.map(court).join(', '))}.</p>` : ''}</div>
           <div class="des"><span class="sl">Mène à${f.souple >= 3 ? ' (départ souple)' : f.souple < 1.5 ? ' (une seule vraie suite)' : ''}</span>${f.vers.slice(0, 5).map(v => `<button type="button" class="dv" data-goto="${esc(v.c.id)}"><span class="dn">${id2.has(v.c.id) ? nb(id2.get(v.c.id)) : ''}${tierB(v.c)}${esc(v.c.title)}</span><span class="db"><i style="width:${Math.max(3, v.part * 100).toFixed(0)}%"></i></span><span class="dp">${pc(v.part)}</span><span class="da" title="Place moyenne des parties avec ce départ et cette fin">${nf(v.avg, 2)}</span></button>`).join('')}</div></div>
         </article>`;
       }).join('')}</div>
-      <p class="hint">Le pourcentage sous une unité : part des plateaux de cette famille où elle est posée. Le nombre à droite d'une compo : place moyenne des parties avec ce départ et cette fin.</p>`;
+      <p class="hint">Contour pointillé : l'unité qui arrive à ce niveau. Le pourcentage sous « Niv. » : combats gagnés avec ce plateau${D.debuts.moy ? ` (en moyenne ${[4, 5, 6].map(l => `${pc(D.debuts.moy[l])} au niveau ${l}`).join(', ')})` : ''}. À droite d'une compo : la part des joueurs qui y vont, puis leur place moyenne.</p>`;
   }
 
   /* ---------------------------------------------------------- onglet « Compos » */
@@ -244,7 +247,7 @@
     return `<div class="vars">${c.vars.map(([L, us, cnt, avg]) => {
       const added = us.filter(u => !base.has(u)), gone = [...base].filter(u => !us.includes(u));
       return `<div class="var"><div class="lv"><b>Niv. ${L}</b><span>place moy. ${nf(avg, 2)}</span><span>${cnt.toLocaleString('fr-FR')} parties</span></div>
-        <div><div class="bd">${us.slice().sort((a, b) => U[a].cost - U[b].cost).map(u => tile(u, {have: X.own.has(u), cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0})).join('')}</div>
+        <div><div class="bd">${us.slice().sort((a, b) => U[a].cost - U[b].cost).map(u => tile(u, {have: X.own.has(u), cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0})).join('')}${cop(us, `${c.title}, variante niveau ${L}`)}</div>
         <p class="sn">${added.length || gone.length ? `${added.length ? '+ ' + esc(added.map(uname).join(', ')) : ''}${added.length && gone.length ? ' · ' : ''}${gone.length ? '− ' + esc(gone.map(uname).join(', ')) : ''}` : 'Identique au plateau de référence.'}</p></div></div>`;
     }).join('')}
       ${c.alt.length ? `<div class="var"><div class="lv"><b>Objets</b><span>alternatifs (TFTAcademy)</span></div><div class="kit">${c.alt.map(([u, its]) => `<div class="kr">${tile(u, {have: X.own.has(u)})}<div class="its">${its.map(i => iimg(i)).join('')}</div></div>`).join('')}</div></div>` : ''}
@@ -263,12 +266,12 @@
       prev = new Set(b[0]);
     }
     const capU = [...c.lvl9, ...c.caps.map(x => x[1])].filter(u => U[u]);
-    if (capU.length) rows.push({lv: 'Cap max', sub: 'niveau 9-10', board: capU.map(u => [u, 1]), note: c.caps.filter(x => x[0] && U[x[0]]).map(x => `${uname(x[1])} remplace ${uname(x[0])}`).join(' · ')});
+    if (capU.length) rows.push({lv: 'Cap max', sub: 'niveau 9-10', board: capU.map(u => [u, 1]), partiel: true, note: c.caps.filter(x => x[0] && U[x[0]]).map(x => `${uname(x[1])} remplace ${uname(x[0])}`).join(' · ')});
     if (!rows.length) return '<p class="sn">Pas de progression disponible pour cette compo.</p>';
     const fl = P?.final || {}, finals = ['7', '8', '9'].filter(L => fl[L] && fl[L][0] > 200).map(L => `niv. ${L} → ${nf(fl[L][1], 2)}`).join(' · ');
     return `<div><div class="steps">${rows.map(x => `<div class="step${x.roll ? ' roll' : ''}">
         <div class="lv"><b>${esc(x.lv)}</b><span>${esc(x.sub || '')}</span>${x.roll ? '<em>Relance ici</em>' : ''}</div>
-        <div><div class="bd">${x.board.map(([u, n]) => tile(u, {have: X.own.has(u), cls: n ? 'new' : '', st: c.F.get(u)?.t || 0})).join('')}</div>${x.note ? `<p class="sn">${esc(x.note)}</p>` : ''}</div></div>`).join('')}</div>
+        <div><div class="bd">${x.board.map(([u, n]) => tile(u, {have: X.own.has(u), cls: n ? 'new' : '', st: c.F.get(u)?.t || 0})).join('')}${x.partiel ? '' : cop(x.board.map(b => b[0]), `${c.title}, ${x.lv.toLowerCase()}`)}</div>${x.note ? `<p class="sn">${esc(x.note)}</p>` : ''}</div></div>`).join('')}</div>
       <p class="sn">Plateaux les plus joués à chaque niveau. Contour pointillé : unité qui arrive à ce niveau. ${finals ? 'Place moyenne selon le niveau final : ' + esc(finals) + '.' : ''}</p></div>`;
   }
   function kitHTML(c) {
@@ -332,7 +335,7 @@
           <span class="ml">${esc([any ? ETAT[M.etat(r)].toLowerCase() : '', S.own.length ? `${n} de tes ${S.own.length} unités y mènent` : '', STYLE[c.style] || c.lvlText, c.diff ? 'difficulté ' + DIFF[c.diff] : '', c.cont != null ? `contestée ${pc(c.cont)}` : '', c.cond && c.need ? `augment ${AG[c.need]?.name} obligatoire` : ''].filter(Boolean).join(' · '))}</span>
           ${finalHTML(c)}
         </span>
-        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><span>Place moy.</span><b class="pm">${ap}${nf(s.avg, 2)}</b><span>Top 4</span><b>${nf(s.top4 * 100)} %</b><span>Victoire</span><b>${nf(s.win * 100)} %</b>${s.pick != null ? `<span>Jouée</span><b>${nf(s.pick, 1)} %</b>` : ''}</span>` : ''}${guide(c)}</span>
+        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><span>Place moy.</span><b class="pm">${ap}${nf(s.avg, 2)}</b><span>Top 4</span><b>${nf(s.top4 * 100)} %</b><span>Victoire</span><b>${nf(s.win * 100)} %</b>${s.pick != null ? `<span>Jouée</span><b>${nf(s.pick, 1)} %</b>` : ''}</span>` : ''}${guide(c)}${cop([...c.F.keys()], c.title, 'Copier le code')}</span>
         <span class="chev">${CHEV}</span>
       </div>${open ? detHTML(c, r) : ''}</article>`;
   }

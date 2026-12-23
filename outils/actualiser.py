@@ -49,6 +49,7 @@ def main():
             return sortie(ok=False, patch=False)
         patch = any(alleger.charger(os.path.join(SITE, v, "data", "data.js"))["meta"]["patch"] != p
                     for v, (_, p) in pret.items())
+        alleger.reporter_codes(*(os.path.join(pret[v][0], "data", "data.js") for v in ("2", "1")))
         for v, (t, _) in pret.items():
             for dossier in ("data", "img"):
                 shutil.copytree(os.path.join(t, dossier), os.path.join(SITE, v, dossier), dirs_exist_ok=True)

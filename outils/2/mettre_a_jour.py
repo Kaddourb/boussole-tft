@@ -37,6 +37,8 @@ MT_CDN = "https://cdn.metatft.com"
 TA = "https://tftacademy.com"
 TA_ASSETS = "https://assets.tftacademy.com"
 OPGG = "https://op.gg/tft/meta-trends/comps"
+CDRAGON = ("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/"
+           "tftchampions-teamplanner.json")
 
 # Paliers de rang proposés dans la page (filtre MetaTFT).
 RANKS = {
@@ -647,8 +649,22 @@ def main():
     cix = sorted({c["cid"] for c in comps if c["cid"]})
     debuts = {"uix": uix, "cix": cix, "force": deb.force(),
               "boards": deb.bruts({u: i for i, u in enumerate(uix)}, {c: i for i, c in enumerate(cix)}),
-              "n": sum(r[3] for r in deb.rows if r[1] <= 5)}
+              "n": sum(r[3] for r in deb.rows if r[1] <= 5),
+              "moy": {str(k): round(v, 3) for k, v in getattr(deb, "_base", {}).items()}}
     log(f"     {len(deb.rows)} plateaux réels, {len(ouv)} ouvertures")
+
+    # ---- codes d'équipe (planificateur du jeu)
+    connus = {}
+    if set_key not in analyse.CODES:       # nouveau set : le fichier du jeu, s'il est déjà publié
+        try:
+            connus = {x["character_id"]: x["team_planner_code"] for x in get_json(CDRAGON).get(set_key, [])}
+        except Exception as e:
+            log(f"     ! fichier du planificateur indisponible ({e})")
+    codes = analyse.codes_equipe(set_key, connus, opgg)
+    for u in units:
+        if u in codes:
+            units[u]["code"] = codes[u]
+    log(f"     codes d'équipe : {sum(1 for u in units.values() if 'code' in u)} champions sur {len(units)}")
 
     meta = {
         "opgg": len(opgg), "ta": len(guides),

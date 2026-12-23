@@ -431,9 +431,14 @@ footer{max-width:2560px;margin:0 auto;padding:0 max(1.4vw,14px) 40px;font-size:1
 .ouh strong{font:800 22px/1.05 "Big Shoulders Display",Impact,sans-serif;margin-right:auto}
 .mt2{color:var(--lime);font-weight:700;font-size:13px}
 .ps2{font-size:13px;color:var(--mut)}.ps2 b{font-size:15px;color:var(--ink)}.ps2 b.good{color:var(--good)}.ps2 b.bad{color:var(--bad)}
-.fq{font-size:11px;color:var(--mut);line-height:1}
+.oup{display:grid;gap:9px;align-content:start}
+.opl{display:grid;grid-template-columns:50px minmax(0,1fr);gap:2px 8px;align-items:start}
+.opn b{display:block;font:800 18px/1 "Big Shoulders Display",Impact,sans-serif;margin-top:6px}
+.opn span{display:block;font-size:13px;font-weight:700;margin-top:4px}.opn .good{color:var(--good)}.opn .bad{color:var(--bad)}
+.opl .bd.big{gap:4px;flex-wrap:nowrap}.opl .bd.big .cu{min-width:0;width:48px}.opl .bd.big .uc{width:100%;max-width:44px}
+.opl .cpc.ic{align-self:flex-start;margin-top:6px}.opl .sn{grid-column:2;margin:0}.oup>.sn{margin:0}
 .oub{display:grid;gap:12px}
-@container(min-width:620px){.oub{grid-template-columns:minmax(0,.78fr) minmax(0,1.22fr)}}
+@container(min-width:680px){.oub{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}}
 .des{display:grid;gap:1px;align-content:start}
 .dv{display:grid;grid-template-columns:minmax(0,1fr) 44px 38px 36px;gap:7px;align-items:center;border:0;background:none;text-align:left;padding:3px 6px;border-radius:8px;min-height:32px;font-size:13.5px}
 .dv:hover{background:var(--panel2)}

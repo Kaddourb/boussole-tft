@@ -2,10 +2,12 @@
 
 Bibliothèque standard uniquement. Utilisé par mettre_a_jour.py :
   - lire_opgg      : deuxième avis sur la force des compos (OP.GG)
+  - codes_equipe   : numéro de chaque champion dans le planificateur d'équipe du jeu
   - Debuts         : ce que disent les vraies parties sur les niveaux 4 à 7
       .profils()   : quelles unités on voit en début de partie, par compo
       .force()     : ce que chaque unité et chaque trait apporte au taux de victoire en combat
       .ouvertures(): débuts de partie regroupés en familles, avec les compos où elles mènent
+      .progression(): pour une famille, les plateaux à poser aux niveaux 4, 5 puis 6
 """
 import json
 import math
@@ -32,7 +34,7 @@ def lire_opgg(html):
         st = d["stats"]
         out.append({
             "name": d["name"], "avg": st["avgPlacement"], "top4": st["top4Rate"], "win": st["winRate"],
-            "n": st["count"], "units": list(us),
+            "n": st["count"], "units": list(us), "code": d.get("teamCode") or "",
             "core": {k for k, u in us.items() if u.get("isCore")},
             "carry": {k for k, u in us.items() if u.get("role") == "carry"},
         })
@@ -48,6 +50,62 @@ def ressemblance_opgg(comp, o):
     num = sum(min(F[u], G[u]) for u in F if u in G)
     den = sum(max(F.get(u, 0), G.get(u, 0)) for u in set(F) | set(G))
     return num / den if den else 0
+
+
+# -------------------------------------------------------------- codes d'équipe
+
+# Numéros du jeu (TeamPlannerCode), fixes pendant tout un set.
+CODES = {
+    "TFTSet19": {
+        "DA_19_Ahri": 1001, "DA_Akali_TrueDamage19": 1002, "DA_AkaliKDA19": 1004, "DA_Alistar19": 1005,
+        "DA_Alune19": 1006, "DA_Amumu19": 1007, "DA_Annie19": 1008, "DA_Aphelios19": 1009, "DA_Ashe19": 1010,
+        "DA_Aurora19": 1011, "DA_Bard19": 1012, "DA_BaronNashor19": 1013, "DA_Braum19": 1014,
+        "DA_Briar19": 1015, "DA_Camille19": 1016, "DA_Draven19": 1018, "DA_DrMundo19": 1019, "DA_Ekko19": 1020,
+        "DA_Elise19": 1021, "DA_Evelynn19": 1022, "DA_Ezreal19": 1023, "DA_Galio19": 1024, "DA_Garen19": 1025,
+        "DA_Gnar19": 1026, "DA_Gragas19": 1027, "DA_Gwen19": 1028, "DA_Illaoi19": 1029, "DA_Janna19": 1030,
+        "DA_Jax19": 1031, "DA_Jhin19": 1032, "DA_Jinx19": 1033, "DA_Kaisa19": 1034, "DA_Karthus19": 1035,
+        "DA_Katarina19": 1036, "DA_Kayle19": 1037, "DA_Kayn19": 1038, "DA_Kennen19": 1039, "DA_Kobuko19": 1040,
+        "DA_KSante19": 1041, "DA_Leona19": 1042, "DA_Lillia19": 1043, "DA_Locke19": 1044, "DA_Lucian19": 1045,
+        "DA_Lulu19": 1046, "DA_Lux19": 1047, "DA_Malzahar19": 1048, "DA_Mel19": 1049, "DA_MissFortune19": 1050,
+        "DA_Neeko19": 1052, "DA_Nidalee19": 1053, "DA_Nunu19": 1054, "DA_Pyke19": 1056, "DA_Qiyana19": 1057,
+        "DA_Rell19": 1058, "DA_RenataGlasc19": 1059, "DA_Renekton19": 1060, "DA_Samira19": 1061,
+        "DA_Senna19": 1062, "DA_Seraphine19_Indie": 1063, "DA_Sett19": 1064, "DA_Shyvana19": 1065,
+        "DA_Smeech19": 1066, "DA_Sona19": 1068, "DA_Swain19": 1069, "DA_Syndra19": 1070, "DA_Taliyah19": 1071,
+        "DA_Taric19": 1072, "DA_Teemo19": 1073, "DA_Thresh19": 1074, "DA_Tibbers19": 1075,
+        "DA_Tristana19": 1076, "DA_TwistedFate19": 1077, "DA_Varus19": 1078, "DA_Vayne19": 1079,
+        "DA_Vi19": 1080, "DA_Viego19": 1081, "DA_Vladimir19": 1082, "DA_Wukong19": 1083, "DA_Xayah19": 1084,
+        "DA_Yasuo19": 1085, "DA_Yone19": 1086, "DA_Yorick19": 1087, "DA_Yunara19": 1088, "DA_Yuumi19": 1089,
+        "DA_Zac19": 1090, "DA_Zeri19": 1091, "DA_Ziggs19": 1092, "DA_Zoe19": 1093, "DA_Olaf19": 1095,
+        "DA_Rakan19": 1096, "DA_Graves19": 1097, "DA_Nasus19": 1098, "DA_Mordekaiser19": 1099,
+        "DA_LeeSin19": 1103,
+    },
+}
+
+
+def codes_equipe(set_key, connus, opgg):
+    """{unité: numéro}. Un set absent de la table se déduit des codes publiés par OP.GG :
+    un champion présent dans plusieurs compos a forcément un numéro commun à tous leurs codes."""
+    out = dict(connus or CODES.get(set_key) or {})
+    poss = {}
+    for o in opgg:
+        m = re.fullmatch(r"02([0-9a-f]{30})" + re.escape(set_key), o["code"], re.I)
+        nums = {int(m[1][i:i + 3], 16) for i in range(0, 30, 3)} - {0} if m else set()
+        if len(nums) == len(o["units"]):
+            for u in o["units"]:
+                poss[u] = poss[u] & nums if u in poss else set(nums)
+    surs, change = {}, True
+    while change:
+        change = False
+        for u, v in poss.items():
+            v -= {n for w, n in surs.items() if w != u}
+            if len(v) == 1 and u not in surs:
+                surs[u] = next(iter(v))
+                change = True
+    out.update(surs)
+    vus = defaultdict(list)
+    for u, n in out.items():
+        vus[n].append(u)
+    return {u: n for u, n in out.items() if len(vus[n]) == 1}     # un numéro en double est douteux
 
 
 # ------------------------------------------------------------ débuts de partie
@@ -247,7 +305,10 @@ class Debuts:
                     dest[cid][0] += k
                     dest[cid][1] += s
             tot = sum(k for k, _ in dest.values())
-            best_boards = sorted((b for b in g if B[b][0] >= .01 * N), key=lambda b: -B[b][1] / B[b][0])[:3]
+            prog = self.progression({b: B[b] for b in g}, {cid: k / tot for cid, (k, _) in dest.items()})
+            if not prog:
+                continue
+            pose = {u for x in prog for u in x[1]}
             out.append({
                 "part": round(N / total, 4),
                 "win": round(sum(B[b][1] for b in g) / N, 3),
@@ -256,10 +317,75 @@ class Debuts:
                 "units": [[u, round(v, 2)] for u, v in sorted(pu.items(), key=lambda x: (-x[1], x[0])) if v >= .1][:12],
                 "dest": [[cid, round(k / tot, 3), round(s / k, 2), k] for cid, (k, s) in
                          sorted(dest.items(), key=lambda x: -x[1][0]) if k / tot >= .01],
-                "top": [[sorted(b, key=lambda u: (self.U[u]["cost"], u)), round(B[b][1] / B[b][0], 2)] for b in best_boards],
+                "prog": prog,
+                "aussi": [u for u, v in sorted(pu.items(), key=lambda x: (-x[1], x[0])) if v >= .15 and u not in pose][:4],
             })
         out.sort(key=lambda f: -f["part"])
         self._nommer(out)
+        return out
+
+    # ---- 4 puis 5 puis 6 : trois vrais plateaux qui s'enchaînent
+    def progression(self, fam, suites):
+        """fam : plateaux (4-5) de la famille ; suites : part de chaque compo d'arrivée.
+
+        On cherche l'enchaînement le plus joué et le plus solide où l'on ajoute une unité par
+        niveau. Remplacer une unité reste possible, mais seulement si ça vaut vraiment le coup.
+        Renvoie [[niveau, unités, combats gagnés, unités qui arrivent, unités qui partent], ...].
+        """
+        if not hasattr(self, "_n6"):
+            self._n6, tot = defaultdict(lambda: [0, 0.0, {}]), defaultdict(float)
+            for cid, L, b, n, avg, win in self.rows:
+                if L == 6 and len(b) == 6:
+                    tot[cid] += n
+                    e = self._n6[b]
+                    e[0] += n
+                    e[1] += n * win
+                    e[2][cid] = e[2].get(cid, 0) + n
+            for e in self._n6.values():
+                e[2] = {cid: n / tot[cid] for cid, n in e[2].items()}
+            self._base = {}
+            for L in (4, 5, 6):
+                xs = [(r[3], r[5]) for r in self.rows if r[1] == L and len(r[2]) == L]
+                self._base[L] = sum(n * w for n, w in xs) / max(1, sum(n for n, _ in xs))
+
+        def candidats(L):
+            """plateau -> (part, taux de combats gagnés ramené vers la moyenne s'il est peu joué)"""
+            base, k = self._base[L], 400
+            if L == 6:
+                xs = {b: (sum(suites.get(c, 0) * p for c, p in e[2].items()), e[0], e[1]) for b, e in self._n6.items()}
+            else:
+                tot = sum(e[0] for b, e in fam.items() if len(b) == L) or 1
+                n = {b: sum(x[0] for x in e[3].values()) for b, e in fam.items() if len(b) == L}
+                xs = {b: (fam[b][0] / tot, n[b], n[b] * fam[b][1] / fam[b][0]) for b in n}
+            return {b: (p, (w + k * base) / (n + k)) for b, (p, n, w) in xs.items() if p >= .002}
+
+        C = {L: candidats(L) for L in (4, 5, 6)}
+        val = {L: {b: .5 * math.log(p) + 8 * (w - self._base[L]) for b, (p, w) in C[L].items()} for L in C}
+        best = None
+        for perdu in (1, 2):                       # unités remplacées, au plus, à chaque niveau
+            for b4, v4 in val[4].items():
+                for b5, v5 in val[5].items():
+                    s5 = len(b4 - b5)
+                    if s5 > perdu:
+                        continue
+                    for b6, v6 in val[6].items():
+                        s6 = len(b5 - b6)
+                        if s6 > perdu:
+                            continue
+                        v = v4 + v5 + v6 - 1.4 * (s5 + s6)
+                        if best is None or v > best[0]:
+                            best = (v, b4, b5, b6)
+            if best:
+                break
+        if not best:
+            return []
+        ordre = lambda b: sorted(b, key=lambda u: (self.U[u]["cost"], u))
+        out, avant = [], []
+        for L, b in zip((4, 5, 6), best[1:]):      # chacun garde sa place, les nouveaux se rangent au bout
+            neufs = ordre(b - set(avant))
+            pose = [u for u in avant if u in b] + neufs
+            out.append([L, pose, round(C[L][b][1], 3), neufs if avant else [], ordre(set(avant) - b)])
+            avant = pose
         return out
 
     def _nommer(self, fams):

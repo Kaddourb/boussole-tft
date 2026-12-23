@@ -447,7 +447,7 @@
       ${c.vars.map(([L, us, cnt, avg]) => {
         const added = us.filter(u => !base.has(u)), gone = [...base].filter(u => !us.includes(u));
         return `<div class="var"><div class="lv"><b>Niv. ${L}</b><span>place moy. ${nf(avg, 2)}</span><span>${cnt.toLocaleString('fr-FR')} parties</span></div>
-          <div><div class="bd">${us.slice().sort((a, b) => U[a].cost - U[b].cost).map(u => tile(u, {have: r.own.has(u), cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>
+          <div><div class="bd">${us.slice().sort((a, b) => U[a].cost - U[b].cost).map(u => tile(u, {have: r.own.has(u), cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}${CODE.bouton(D, us, `${c.title}, variante niveau ${L}`)}</div>
           ${added.length || gone.length ? `<p class="sn">${added.length ? '+ ' + esc(added.map(uname).join(', ')) : ''}${added.length && gone.length ? ' · ' : ''}${gone.length ? '− ' + esc(gone.map(uname).join(', ')) : ''}</p>` : '<p class="sn">Identique au board de référence.</p>'}</div></div>`;
       }).join('')}
       ${c.alt.length ? `<div class="var"><div class="lv"><b>Objets</b><span>alternatifs (TFTAcademy)</span></div><div class="kit">${c.alt.map(([u, its]) => `<div class="kr">${tile(u, {have: r.own.has(u), alt: uname(u)})}<div class="its">${its.map(i => iimg(i)).join('')}</div></div>`).join('')}</div></div>` : ''}
@@ -493,7 +493,7 @@
           <span class="ml">${esc([anyIn ? `adéquation ${fitP} %` : '', S.own.length ? `${r.used.filter(x => x.tag !== 'trait').length} de tes ${S.own.length} unités` : '', lvl, c.diff ? 'difficulté ' + DIFF[c.diff] : ''].filter(Boolean).join(' · '))}</span>
           <span class="mini">${mini}</span>
         </span>
-        <span class="pl">${st}${link}</span>
+        <span class="pl">${st}${link}${CODE.bouton(D, [...c.F.keys()], c.title, 'Copier le code')}</span>
         <span class="chev">${CHEV}</span>
       </div>
       ${open ? detHTML(c, r) : ''}
@@ -558,7 +558,7 @@
     return `<div><p class="sn" style="margin:0 0 8px">Boards les plus joués sur MetaTFT à chaque niveau${rollL ? ' ; en rose, le niveau où l\'on rolle le plus' : ''}.</p>
       <div class="steps">${rows.map(x => `<div class="step${x.roll ? ' roll' : ''}">
         <div class="lv"><b>${esc(x.lv)}</b><span>${esc(x.sub || '')}</span>${x.roll ? '<em>Roll ici</em>' : ''}</div>
-        <div><div class="bd">${x.board.map(([u, isNew]) => tile(u, {have: r.own.has(u), cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>${x.note ? `<p class="sn">${esc(x.note)}</p>` : ''}</div>
+        <div><div class="bd">${x.board.map(([u, isNew]) => tile(u, {have: r.own.has(u), cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}${x.lv === 'Cap max' ? '' : CODE.bouton(D, x.board.map(b => b[0]), `${c.title}, ${x.lv.toLowerCase()}`)}</div>${x.note ? `<p class="sn">${esc(x.note)}</p>` : ''}</div>
       </div>`).join('')}</div>
       <p class="sn">Contour pointillé : unité qui arrive à ce niveau. ${finals ? 'Place moyenne selon le niveau final atteint : ' + esc(finals) + '.' : ''}</p></div>`;
   }
