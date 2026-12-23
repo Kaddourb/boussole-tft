@@ -156,17 +156,18 @@
   /* emblèmes : « +0,5 place » = on finit en moyenne une demi-place plus haut */
   const gp = d => `${d < 0 ? '+' : '−'}${nf(Math.abs(d), 1)} place`;
   const etl = (n, t) => `${n}${T[t].stars ? '★' : ''} ${T[t].name}`;
+  const de = n => (/^[AEIOUÉÈ]/.test(n) ? 'd\'' : 'de ') + n;
   const liste = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' et ' + l[l.length - 1] : l[0] || '';
   // « 7 Ionic Spark (6 + l'emblème), sur Miss Fortune »
   const embTxt = e => !e.s ? 'n\'active aucun palier ici' : `${etl(e.s, e.t)} (${e.n}${T[e.t].stars ? '★' : ''} + ${e.k > 1 ? 'tes ' + e.k + ' emblèmes' : 'l\'emblème'})${e.sur.length ? `, sur ${e.sur.map(court).join(' et ')}` : ''}`;
   // les échanges par rapport au plateau du guide
-  const echange = p => !p.plus.length ? '' : `${liste(p.plus.map(court))} ${p.plus.length > 1 ? 'entrent' : 'entre'} à la place ${/^[AEIOUÉÈ]/.test(court(p.moins[0])) ? 'd\'' : 'de '}${liste(p.moins.map(court))}`;
+  const echange = p => !p.plus.length ? '' : `${liste(p.plus.map(court))} ${p.plus.length > 1 ? 'entrent' : 'entre'} à la place ${de(liste(p.moins.map(court)))}`;
   // autour de qui jouer, et ce que font les vrais joueurs qui ont ces emblèmes
   function autourTxt(p) {
     const a = p.autour, n = M.lotsDe(S).reduce((s, l) => s + l[1], 0), ces = n > 1 ? 'ces emblèmes' : 'cet emblème';
     const f = a.x >= 1.25 && a.part >= .03 ? `${pc(a.part)} des joueurs qui ont ${ces} jouent ${court(a.u)} en carry (${pc(a.part0)} d'habitude)` : '';
     const g = !a.vise && a.a != null && a.a <= a.a0 - .04 ? `place moyenne ${nf(a.a, 2)} au lieu de ${nf(a.a0, 2)}` : '';
-    return `<b>Joue autour de ${esc(court(a.u))}</b>${f || g ? ' : ' + [f, g].filter(Boolean).join(', ') : ''}.${a.vise ? ` La plupart montent à ${esc(etl(a.vise.s, a.vise.t))}.` : ''}`;
+    return `<b>Joue autour ${esc(de(court(a.u)))}</b>${f || g ? ' : ' + [f, g].filter(Boolean).join(', ') : ''}.${a.vise ? ` La plupart montent à ${esc(etl(a.vise.s, a.vise.t))}.` : ''}`;
   }
   function embLignes(r) {             // dans une carte d'option : ce que tes emblèmes y font, et celui qui manque
     const p = r.plan, manque = r.parts.filter(q => q.k === 'm' && q.d >= .1);
@@ -245,7 +246,7 @@
   function viewCap() {
     const h = S.own.length;
     const titre = S.pin ? `Cap : ${X.opts[0].c.title}` : !hasInput() ? 'Début de partie : les caps les plus sûrs du patch' : X.opts[0] && M.etat(X.opts[0]) >= 2 ? `Cap conseillé : ${X.opts[0].c.title}` : 'Rien n\'est joué : garde ces trois options ouvertes';
-    const au = X.opts[0]?.plan, avecQui = au?.utiles && au.autour && !X.opts[0].c.title.includes(court(au.autour.u)) ? `, autour de ${court(au.autour.u)}` : '';
+    const au = X.opts[0]?.plan, avecQui = au?.utiles && au.autour && !X.opts[0].c.title.includes(court(au.autour.u)) ? `, autour ${de(court(au.autour.u))}` : '';
     const lead = S.pin ? 'Les conseils sont centrés sur ta compo. Les options 2 et 3 restent tes portes de sortie.'
       : ({2: h < 3 ? 'Prends ce qui sert plusieurs options, pose le plateau le plus fort et attends un signe (2★, augment, objet) avant de t\'engager.' : 'Joue ton plateau le plus fort maintenant, et achète en priorité ce qui garde deux options ouvertes.',
         3: 'C\'est le moment de choisir : à partir de 3-2, prends l\'option la mieux lancée et clique « Je vise celle-là ».', 4: 'Changer de compo coûte cher maintenant : reste sur ce que tu as déjà construit.'})[S.stage];
