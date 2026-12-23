@@ -4,6 +4,8 @@ Bibliothèque standard uniquement. Utilisé par mettre_a_jour.py :
   - lire_opgg      : deuxième avis sur la force des compos (OP.GG)
   - codes_equipe   : numéro de chaque champion dans le planificateur d'équipe du jeu
   - Emblemes       : ce que change chaque emblème dans chaque compo
+  - Choix          : ce que jouent ceux qui ont vraiment eu ces emblèmes, et leur résultat
+  - Plateaux       : ce que vaut chaque unité et chaque palier dans une même compo
   - Debuts         : ce que disent les vraies parties sur les niveaux 4 à 7
       .profils()   : quelles unités on voit en début de partie, par compo
       .force()     : ce que chaque unité et chaque trait apporte au taux de victoire en combat
@@ -14,6 +16,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 LEVELS = (4, 5, 6, 7)
 
@@ -448,13 +451,14 @@ class Emblemes:
     Deux pièges évités :
       - comparer simplement « joueurs avec l'emblème » et « sans » : ceux qui survivent plus
         longtemps ont plus d'objets, l'effet serait gonflé (2 places au lieu d'une) ;
-      - les unités qui fabriquent des emblèmes en combat (Smeech) : là, l'emblème est la
-        conséquence de la victoire. Leurs plateaux sont écartés.
+      - les unités qui fabriquent des emblèmes en combat (Smeech) et les traits qui en distribuent
+        (5 Hyperpop) : là, l'emblème est la conséquence de la victoire. Leurs plateaux sont écartés.
     """
     ECART = 2.2                  # dispersion d'une place finale, pour doser la confiance
 
-    def __init__(self, details, units, traits, items, generateurs=()):
+    def __init__(self, details, units, traits, items, generateurs=(), paliers=()):
         self.U, self.T, self.gen = units, traits, set(generateurs)
+        self.donne = {t: min(k for u, k in paliers if u == t) for t, _ in paliers}
         self.D = details
         self.emb = {i: x["traits"][0] for i, x in items.items()
                     if x["kind"] == "emblem" and x["traits"] and x["traits"][0] in traits}
@@ -534,6 +538,8 @@ class Emblemes:
         for cid, rows in self.rows.items():
             g = defaultdict(list)
             for L, us, n, avg, tl in rows:
+                if any(tl.get(t, 0) >= k for t, k in self.donne.items()):
+                    continue                          # ces emblèmes sont des récompenses de victoire
                 plus = []
                 for t, l in tl.items():
                     s = self.bp[t].get(l)
@@ -653,9 +659,12 @@ class Emblemes:
                 "plateaux": {cid: [[L, round(p, 4), round(d, 2), [uidx[u] for u in us]]
                                    for L, p, d, us in self.plateaux(cid, 20) if p >= .0005] for cid in self.D}}
 
-    def pour_compo(self, cid):
+    def pour_compo(self, cid, effet=None):
         """loc : effets propres à la compo ; act : part des plateaux où l'emblème sert ;
-        port : porteurs habituels ; s3, s1 : unités jouées 3 étoiles ou 1 étoile"""
+        port : porteurs habituels ; s3, s1 : unités jouées 3 étoiles ou 1 étoile ;
+        mes : emblème -> [gain de place observé dans la compo, parties] (« effet » : emblème -> ce qu'il
+        change pour une compo sans rapport), vide si des emblèmes y viennent d'une récompense ; dons : la
+        compo vit de ces récompenses"""
         d = self.D.get(cid)
         if not d:
             return {}
@@ -678,5 +687,344 @@ class Emblemes:
                     s3.append(u["unit"])
                 elif sum(t["pcnt"] for t in ts if t["tier"] >= 2) < .5:
                     s1.append(u["unit"])
-        return {"loc": loc, "act": {i: round(v, 3) for i, v in self.part_active(cid).items() if v >= .03},
+        rows = [(r.get("units_list") or "", r.get("traits_list") or "", r.get("count") or 0)
+                for rs in (d.get("options") or {}).values() for r in rs or []]
+        piege = sum(n for us, ts, n in rows if self.gen & set(us.split("&"))
+                    or any(int(z.rpartition("_")[2] or 0) >= self.donne[z.rpartition("_")[0]]
+                           for z in ts.split("&") if z.rpartition("_")[0] in self.donne))
+        mes, moy = {}, (d.get("overall") or {}).get("avg")
+        if effet and moy and piege <= .1 * sum(n for *_, n in rows):
+            for x in d.get("itemNames") or []:
+                i = x["itemNames"]
+                if i in effet and x["count"] >= 60:
+                    mes[i] = [round(x["avg"] - moy - effet[i], 2), x["count"]]
+        dons = sum(n for _, ts, n in rows if any(int(z.rpartition("_")[2] or 0) >= self.donne[z.rpartition("_")[0]]
+                                                 for z in ts.split("&") if z.rpartition("_")[0] in self.donne))
+        return {"mes": mes, "dons": dons > .4 * sum(n for *_, n in rows),
+                "loc": loc, "act": {i: round(v, 3) for i, v in self.part_active(cid).items() if v >= .03},
                 "port": port, "s3": sorted(s3), "s1": sorted(s1)}
+
+
+# ------------------------------------------------- choix des joueurs avec leurs emblèmes
+
+def _moy(p):
+    n = sum(p)
+    return n, (sum(x * (i + 1) for i, x in enumerate(p)) / n if n else 0.0)
+
+
+def _mediane(xs):
+    """médiane pondérée de [(valeur, poids)]"""
+    xs, s = sorted(xs), 0
+    t = sum(w for _, w in xs) / 2
+    for v, w in xs:
+        s += w
+        if s >= t:
+            return v
+    return 0.0
+
+
+def traits_a_recompenses(traits):
+    """[(trait, nombre de paliers)] pour les traits dont la description parle de récompenses"""
+    return [(t, len(x["bps"]) if len(set(x["bps"])) == len(x["bps"]) else 1) for t, x in sorted(traits.items())
+            if not x["unique"] and "récompense" in "".join(str(s[1]) for s in x.get("desc") or [] if len(s) > 1).lower()]
+
+
+class Choix:
+    """Ce que jouent, et avec quel résultat, ceux qui ont vraiment eu ces emblèmes.
+
+    L'explorateur de MetaTFT filtre les parties par objet porté. Pour chaque emblème, chaque paire
+    et chaque double, on lit qui porte trois objets et sa place moyenne. On compare avec la place
+    habituelle de ce porteur, puis on retire ce que l'emblème change pour les compos sans rapport :
+    il reste le gain propre au couple porteur + emblèmes (négatif = mieux classé).
+
+    Les parties où l'emblème est une récompense de victoire sont exclues : unités qui en fabriquent
+    (Smeech) et paliers de traits qui en distribuent (5 Hyperpop), repérés automatiquement.
+    """
+    def __init__(self, demander, emblemes, units, traits, items, porteurs, fabrique=(), fils=3):
+        self.q, self.E, self.U, self.T = demander, emblemes, units, traits
+        self.emb = sorted(emblemes.emb)
+        self.porteurs = set(porteurs)
+        self.fils = fils
+        self.filtre = "".join(f"&unit_unique=!{u}-1" for u in sorted(fabrique))
+        self.fabrique = self._recompenses(items)
+        for t, k in self.fabrique:
+            self.filtre += f"&trait=!{t}_{k}"
+        self.base, tout = self._porteurs("")
+        self.N = _moy(self.q("total", self.filtre)[0]["placement_count"])[0]
+        if self.N < 100000:
+            raise ValueError("trop peu de parties dans l'explorateur")
+        self.total = tout
+        self.vus = self._tout()
+        self.avec = self._equipes()
+
+    def _recompenses(self, items):
+        """paliers de traits où des emblèmes sans rapport vont de pair avec de très bonnes places"""
+        out = []
+        for t, nb in traits_a_recompenses(self.T):
+            for k in range(2, nb + 1):
+                f = f"{self.filtre}&trait={t}_{k}"
+                n, a = _moy(self.q("total", f)[0]["placement_count"])
+                if n < 20000:
+                    continue
+                louches = 0
+                for r in self.q("items_unique", f):
+                    i, _, c = (r.get("items_unique") or "").rpartition("-")
+                    if c == "1" and i in self.E.emb and self.E.emb[i] != t:
+                        m, b = _moy(r["placement_count"])
+                        louches += m >= .01 * n and b - a <= -1
+                if louches >= 3:
+                    return out + [(t, j) for j in range(2, nb + 1)]
+        return out
+
+    def _porteurs(self, f):
+        """{unité: (parties, place)} à trois objets, et nombre d'unités jouées quel que soit l'équipement"""
+        c, tout = {}, 0
+        for r in self.q("unit_tier_numitems_unique", self.filtre + f):
+            u, _, z = (r.get("unit_tier_numitems_unique") or "").rpartition("-")
+            if u not in self.U or not z.startswith("1_"):
+                continue
+            p = r["placement_count"]
+            n, a = _moy(p)
+            tout += n
+            if z.endswith("_3"):
+                e = c.setdefault(u, [0, 0.0])
+                e[0] += n
+                e[1] += n * a
+        return {u: (n, s / n) for u, (n, s) in c.items() if n}, tout
+
+    def _mesure(self, cle):
+        r, tout = self._porteurs("".join(f"&item_unique={i}-{k}" for i, k in cle))
+        n0 = self.N * tout / self.total      # nombre de parties avec ces emblèmes
+        if n0 < 20:
+            return None
+        x, seul = {}, []
+        for u, (n, a) in r.items():
+            if u not in self.base:
+                continue
+            nb, ab = self.base[u]
+            attrait = (n / n0) / (nb / self.N)          # fois plus joué que d'habitude
+            x[u] = [n, a - ab, a]
+            if n >= 40 and attrait < 1.3 and nb >= .003 * self.N:
+                seul.append((a - ab, min(n, 400) ** .5))
+        if len(seul) < 5:
+            return None
+        m = _mediane(seul)
+        for v in x.values():
+            v[1] -= m
+        return n0, x, m
+
+    def _tout(self):
+        cles = [((i, 1),) for i in self.emb] + [((i, 2),) for i in self.emb]
+        cles += [((a, 1), (b, 1)) for k, a in enumerate(self.emb) for b in self.emb[k + 1:]]
+        with ThreadPoolExecutor(self.fils) as ex:
+            vus = {c: r for c, r in zip(cles, ex.map(self._mesure, cles)) if r}
+        # certains porteurs (Sona, Zeri…) finissent mieux avec n'importe quel emblème : ce bonus-là ne dit
+        # rien de l'emblème, on le mesure sur les emblèmes que leurs joueurs ne recherchent pas, et on le retire
+        for groupe in ([c for c in vus if len(c) == 1 and c[0][1] == 1], [c for c in vus if len(c) == 2 or c[0][1] == 2]):
+            sans = {}
+            for c in groupe:
+                n0, x, _ = vus[c]
+                for u, (n, v, _) in x.items():
+                    if n >= 60 and n / n0 / (self.base[u][0] / self.N) < 1.2:
+                        sans.setdefault(u, []).append((v, min(n, 400) ** .5))
+            biais = {u: _mediane(l) * len(l) / (len(l) + 5) for u, l in sans.items()}
+            for c in groupe:
+                for u, e in vus[c][1].items():
+                    e[1] -= biais.get(u, 0)
+        return vus
+
+    def _equipes(self, porteurs=7, mini=500):
+        """autour de qui, et avec qui : pour chaque emblème et ses porteurs les plus attirants, la part des
+        plateaux de niveau 8 et 9 où l'on voit chaque unité"""
+        js = []
+        for i in self.emb:
+            n0, x, _ = self.vus.get(((i, 1),), (0, {}, 0))
+            l = [(n * math.log(max(1.05, n / n0 / (self.base[u][0] / self.N))), u) for u, (n, *_) in x.items()
+                 if u in self.porteurs and n >= mini]
+            js += [(i, u) for _, u in sorted(l, reverse=True)[:porteurs]]
+
+        def lire(j):
+            f = f"{self.filtre}&item_unique={j[0]}-1&unit_tier_numitems_unique={j[1]}-1_.*_3&level=8,9"
+            c = {}
+            for r in self.q("units_unique", f):
+                u, _, k = (r.get("units_unique") or "").rpartition("-")
+                if k == "1" and u in self.U:
+                    c[u] = sum(r["placement_count"])
+            n = c.get(j[1], 0)
+            return {u: v / n for u, v in c.items() if v >= .06 * n and u != j[1]} if n >= 200 else None
+        with ThreadPoolExecutor(self.fils) as ex:
+            return {j: x for j, x in zip(js, ex.map(lire, js)) if x}
+
+    # ---- gain retenu : mesure dosée selon le nombre de parties, réglée sur 8 millions d'autres parties
+    #      (Or et Argent) : corrélation 0,88 pour un emblème, 0,79 pour une paire
+    def seul(self, u, i):
+        n, v = (self.vus.get(((i, 1),), (0, {}, 0))[1].get(u) or (0, 0.0))[:2]
+        return v * n / (n + 80)
+
+    def gain(self, u, cle):
+        if len(cle) == 1 and cle[0][1] == 1:
+            return .8 * self.seul(u, cle[0][0])
+        prevu = 1.1 * self.seul(u, cle[0][0]) if len(cle) == 1 else .54 * sum(self.seul(u, i) for i, _ in cle) - .03
+        n, v = (self.vus.get(cle, (0, {}, 0))[1].get(u) or (0, 0.0))[:2]
+        return .85 * (n * v + 200 * prevu) / (n + 200)
+
+    def exporter(self, uidx):
+        """avec : emblème -> porteur -> unité, % des plateaux, … ; base : porteur -> [parties, place] ;
+        vus : « i », « i,i » ou « i,j » -> [parties, effet pour les compos sans rapport, porteur, gain, parties,
+        place, porteur, …] ; gains et places en centièmes"""
+        num = {i: k for k, i in enumerate(self.emb)}
+        vus = {}
+        for cle, (n0, x, m) in self.vus.items():
+            nom = ",".join(str(num[i]) for i, k in cle for _ in range(k))
+            l = []
+            for u, (n, _, a) in x.items():
+                if u in self.porteurs and n >= 25:
+                    l.append([uidx[u], round(100 * self.gain(u, cle)), n, round(100 * a)])
+            vus[nom] = [round(n0), round(100 * m)] + [v for z in sorted(l, key=lambda z: (-z[2], z[0])) for v in z]
+        avec = {}
+        for (i, u), x in self.avec.items():
+            avec.setdefault(str(num[i]), {})[str(uidx[u])] = [v for a, p in sorted(x.items(), key=lambda z: (-z[1], z[0]))[:24]
+                                                             for v in (uidx[a], round(100 * p))]
+        return {"emb": self.emb, "n": self.N, "avec": avec, "vus": vus, "fabrique": [list(x) for x in self.fabrique],
+                "base": {str(uidx[u]): [n, round(100 * a)] for u, (n, a) in sorted(self.base.items())
+                         if u in self.porteurs}}
+
+
+class Plateaux:
+    """Valeur de chaque unité et de chaque palier de trait à l'intérieur d'une même compo.
+
+    On compare entre eux les plateaux réels d'un même groupe (même compo ou même emblème, même
+    niveau) : place = unités + paliers + paliers pesés par les objets des membres du trait. Sert à
+    savoir qui sortir et qui faire entrer quand un emblème libère une place. Testé sur les plateaux
+    de 45 porteurs jamais utilisés pour l'ajustement : corrélation 0,75 à 0,83.
+    """
+    def __init__(self, details, embl, demander=None, filtre="", interdits=(), fils=3):
+        self.E, self.U, self.T = embl, embl.U, embl.T
+        self.interdits = {t: min(k for u, k in interdits if u == t) for t, _ in interdits}
+        self.etoiles, self.trois = self._profil(details)
+        self.groupes, self.pool = [], []
+        for cid, d in details.items():
+            w = {x["unit"]: sum(z["pcnt"] for z in x.get("num_items") or [] if z["num_items"] == 3)
+                 for x in d.get("unit_stats") or [] if x["count"] >= 50}
+            for L in ("8", "9"):
+                self._groupe([(r.get("units_list") or "", r.get("traits_list") or "", r.get("count") or 0, r.get("avg"), None)
+                              for r in (d.get("options") or {}).get(L) or []], w)
+        if demander:
+            emb = sorted(embl.emb)
+            js = [(i, s) for i in emb for s in (8, 9)]
+            lire = lambda j: demander("exact_units_traits2", f"{filtre}&item_unique={j[0]}-1&num_unit_slots={j[1]}")
+            with ThreadPoolExecutor(fils) as ex:
+                for (i, s), rows in zip(js, ex.map(lire, js)):
+                    l = []
+                    for r in rows:
+                        us, _, ts = r["units_traits"].partition("|")
+                        n, a = _moy(r["placement_count"])
+                        k = us.count("&") + 1
+                        if k == s:
+                            l.append((us, ts, n, a, [r.get(f"avg_unit_{j + 1}_tier") or 0 for j in range(k)]))
+                    self._groupe(l, self.trois)
+                    vu = {}
+                    for us, ts, n, a, _ in l:
+                        if self._propre(us.split("&"), self._paliers(ts)):
+                            vu[us] = vu.get(us, 0) + n
+                    self.pool += [us.split("&") for us, _ in sorted(vu.items(), key=lambda x: (-x[1], x[0]))[:30]]
+        self.poids = self._ajuster()
+
+    def _profil(self, details):
+        n, e, t = defaultdict(float), defaultdict(float), defaultdict(float)
+        for d in details.values():
+            for x in d.get("unit_stats") or []:
+                if x["unit"] in self.U:
+                    n[x["unit"]] += x["count"]
+                    e[x["unit"]] += sum(z["tier"] * z["count"] for z in x.get("tiers") or [])
+                    t[x["unit"]] += sum(z["count"] for z in x.get("num_items") or [] if z["num_items"] == 3)
+        return {u: e[u] / n[u] for u in n if n[u]}, {u: t[u] / n[u] for u in n if n[u]}
+
+    def _paliers(self, ts):
+        out = {}
+        for z in ts.split("&"):
+            t, _, k = z.rpartition("_")
+            if t in self.T and not self.T[t]["unique"] and k.isdigit():
+                out[t] = int(k)
+        return out
+
+    def _propre(self, us, tl):
+        return (all(u in self.U and u not in self.E.gen for u in us)
+                and all(tl.get(t, 0) < k for t, k in self.interdits.items()))
+
+    def traits(self, us, tl, w):
+        f = {}
+        for t, l in tl.items():
+            q = min(1.0, sum(w.get(u, 0) for u in us if t in self.U[u]["traits"]))
+            for j in range(1, l + 1):
+                f["t", t, j] = 1.0
+                if q > .1:
+                    f["s", t, j] = q
+        return f
+
+    def _groupe(self, rows, w):
+        g = []
+        for us, ts, n, a, et in rows:
+            us, tl = us.split("&"), self._paliers(ts)
+            if not n or a is None or not self._propre(us, tl):
+                continue
+            f = self.traits(us, tl, w)
+            for u in us:
+                f["u", u] = 1.0
+            if et:
+                d = [x - self.etoiles.get(u, 2) for x, u in zip(et, us)]
+                f["e", 0] = sum(d)
+                f["e", 1] = sum(x * self.trois.get(u, 0) for x, u in zip(d, us))
+            n = min(n, 3000)
+            g.append((f, a, 5 * n / (n + 60)))
+        if len(g) > 1:
+            self.groupes.append(g)
+
+    def _ajuster(self):
+        ix = {}
+        for g in self.groupes:
+            for f, _, _ in g:
+                for k in f:
+                    ix.setdefault(k, len(ix))
+        p = len(ix)
+        G, b = [[0.0] * p for _ in range(p)], [0.0] * p
+        for g in self.groupes:                 # écarts à la moyenne du groupe, sans développer les zéros
+            W, A, S = 0.0, 0.0, defaultdict(float)
+            for f, a, w in g:
+                l = [(ix[k], v) for k, v in f.items()]
+                W += w
+                A += w * a
+                for i, v in l:
+                    x, row = w * v, G[i]
+                    S[i] += x
+                    b[i] += x * a
+                    for j, z in l:
+                        row[j] += x * z
+            l = list(S.items())
+            for i, x in l:
+                b[i] -= x * A / W
+                x, row = x / W, G[i]
+                for j, z in l:
+                    row[j] -= x * z
+        for k, i in ix.items():
+            G[i][i] += 60 if k[0] == "s" else 1 if k[0] == "e" else 30
+        x = resoudre(G, b)
+        return {k: x[i] for k, i in ix.items()}
+
+    def exporter(self, uidx):
+        """u : unité -> place ; t : trait -> [unités nécessaires, effet cumulé pour l'équipe, effet cumulé
+        si ses membres portent les objets] ; w : part des parties à trois objets ; e : étoiles moyennes"""
+        tr = {}
+        for t in sorted({k[1] for k in self.poids if k[0] == "t"}):
+            bp = self.E.bp.get(t) or {i + 1: b for i, b in enumerate(self.T[t]["bps"])}
+            cumul = lambda c, l: round(sum(self.poids.get((c, t, j), 0) for j in range(1, l + 1)), 3)
+            vu, bas = set(), 0
+            for l, b in sorted(bp.items()):            # un même seuil peut avoir deux variantes : la plus courante
+                if b not in vu and b > bas:
+                    vu.add(b)
+                    bas = b
+                    tr.setdefault(t, []).append([b, cumul("t", l), cumul("s", l)])
+        return {"u": {u: round(v, 3) for (c, u, *_), v in sorted(self.poids.items(), key=str) if c == "u"}, "t": tr,
+                "w": {u: round(v, 2) for u, v in sorted(self.trois.items()) if v >= .05},
+                "e": {u: round(v, 1) for u, v in sorted(self.etoiles.items())},
+                "pool": sorted({tuple(sorted(uidx[u] for u in us)) for us in self.pool})}

@@ -29,6 +29,9 @@ def preparer(v, tmp):
     t = os.path.join(tmp, v)
     shutil.copytree(os.path.join(ICI, v), t)
     shutil.copytree(os.path.join(SITE, v, "img"), os.path.join(t, "img"))
+    if v == "2":     # si l'explorateur de MetaTFT ne répond pas, les mesures d'emblèmes de la veille servent encore
+        os.makedirs(os.path.join(t, "data"), exist_ok=True)
+        shutil.copy(os.path.join(SITE, v, "data", "data.js"), os.path.join(t, "data", "data.js"))
     subprocess.run([sys.executable, "mettre_a_jour.py"], cwd=t, check=True, timeout=420)
     data = os.path.join(t, "data", "data.js")
     alleger.alleger(data)

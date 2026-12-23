@@ -103,6 +103,23 @@ def mt(path):
     return get_json(MT_API + path, origin="https://www.metatft.com")
 
 
+def explorateur(quoi, filtres=""):
+    """Explorateur public de MetaTFT : statistiques des parties qui respectent des filtres (objet porté, unité…)"""
+    return get_json(f"{MT_API}/tft-explorer-api/{quoi}?formatnoarray=true&compact=true&queue=1100&patch=current"
+                    f"&days={DAYS}&rank={RANKS['platine']}&permit_filter_adjustment=true{filtres}")["data"]
+
+
+def donnees_precedentes(set_key):
+    """data/data.js de la dernière mise à jour, s'il date du même set"""
+    try:
+        with open(os.path.join(DATA_DIR, "data.js"), encoding="utf-8") as f:
+            s = f.read()
+        d = json.loads(s[s.index("{"):s.rindex("}") + 1])
+        return d if d["meta"].get("set") == set_key else {}
+    except Exception:
+        return {}
+
+
 # ---------------------------------------------------------------- descriptions
 
 TAG_RE = re.compile(r"<(/?)([A-Za-z]*)([^>]*?)(/?)>")
@@ -656,10 +673,35 @@ def main():
     # ---- emblèmes : leur effet dans chaque compo
     fabrique = {u for u, x in units.items()          # unités qui créent des emblèmes en combat (Smeech)
                 if "emblème" in "".join(str(s[1]) for s in (x.get("ab") or {}).get("desc") or [] if len(s) > 1).lower()}
-    embl = analyse.Emblemes(details, units, traits, items, fabrique)
+    uidx = {u: i for i, u in enumerate(uix)}
+    mains = {c["main"] for c in comps if c.get("main")}
+    porteurs = mains | {f[0] for c in comps for f in c["final"]
+                        if len(f[2]) >= 2 and "Tank" not in (units[f[0]].get("role") or "")}
+    log("     emblèmes : ce que jouent ceux qui les ont (environ 500 lectures)…")
+    choix, valeurs, tri = None, None, None
+    try:                                             # qui profite de chaque emblème et de chaque paire
+        tri = analyse.Choix(explorateur, analyse.Emblemes(details, units, traits, items, fabrique),
+                            units, traits, items, porteurs, fabrique)
+        choix = tri.exporter(uidx)
+    except Exception as e:
+        avant = donnees_precedentes(set_key)
+        if avant.get("choix") and avant["debuts"]["uix"] == uix:
+            choix = avant["choix"]
+        log(f"     ! explorateur indisponible ({e}) : " + ("mesures précédentes gardées" if choix else "paliers seuls"))
+    dons = [tuple(x) for x in choix["fabrique"]] if choix else \
+        [(t, k) for t, nb in analyse.traits_a_recompenses(traits) for k in range(2, nb + 1)]
+    embl = analyse.Emblemes(details, units, traits, items, fabrique, dons)
+    effet = {i: choix["vus"][str(k)][1] / 100 for k, i in enumerate(choix["emb"]) if str(k) in choix["vus"]} if choix else None
     for c in comps:
-        c["emb"] = embl.pour_compo(c["cid"])
-    log(f"     emblèmes : {sum(len(p) for p in embl.effets.values())} effets mesurés sur des plateaux identiques")
+        c["emb"] = embl.pour_compo(c["cid"], effet)
+    for source in ([(explorateur, tri.filtre)] if tri else []) + [(None, "")]:
+        try:                                         # ce que vaut chaque unité et chaque palier sur un plateau
+            valeurs = analyse.Plateaux(details, embl, source[0], source[1], dons).exporter(uidx)
+            break
+        except Exception as e:
+            log(f"     ! plateaux des emblèmes : {e}")
+    log(f"     emblèmes : {sum(len(p) for p in embl.effets.values())} effets sur des plateaux identiques, "
+        f"{len((choix or {}).get('vus', {}))} emblèmes et paires observés")
 
     # ---- codes d'équipe (planificateur du jeu)
     connus = {}
@@ -682,7 +724,11 @@ def main():
     out = {"meta": meta, "units": units, "traits": traits, "items": items, "augs": augs, "comps": comps,
            "augStage": {s: {a: t for a, t in d.items() if a in augs} for s, d in aug_stage.items()},
            "itemTier": {i: t for i, t in item_tiers.items() if i in items}, "openers": ouv, "debuts": debuts,
-           "emblemes": embl.exporter({u: i for i, u in enumerate(uix)})}
+           "emblemes": embl.exporter(uidx)}
+    if choix:
+        out["choix"] = choix
+    if valeurs:
+        out["valeurs"] = valeurs
     write_js("data.js", "window.BOUSSOLE = ", out)
     log(f"     {len(comps)} compos écrites dans data/data.js")
 

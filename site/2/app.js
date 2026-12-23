@@ -126,7 +126,7 @@
   }
 
   /* ---------------------------------------------------------- morceaux communs */
-  const traitBadges = c => c.tlist.map(x => `<span class="trb s${x.sty}" data-tt="${esc(x.t)}" data-tn="${x.n}"><i><img src="${esc(src('t/' + x.t + '.webp'))}" alt="${esc(T[x.t]?.name || '')}"></i><b>${x.n}</b></span>`).join('');
+  const traitBadges = (c, p) => (p ? p.tl : c.tlist).map(x => `<span class="trb s${x.sty}" data-tt="${esc(x.t)}" data-tn="${x.n}"><i><img src="${esc(src('t/' + x.t + '.webp'))}" alt="${esc(T[x.t]?.name || '')}"></i><b>${x.n}</b></span>`).join('');
   const tierB = c => c.tier ? `<span class="tier t${esc(c.tier)}" title="Rang TFTAcademy">${esc(c.tier)}</span>` : '<span class="tier tM" title="Compo sans guide d\'expert">–</span>';
   const cop = (us, nom, texte) => window.CODE ? CODE.bouton(D, us, nom, texte) : '';
   const guide = c => c.slug ? `<a class="lnk" href="https://tftacademy.com/tierlist/comps/${encodeURIComponent(c.slug)}" target="_blank" rel="noopener">Guide TFTAcademy ↗</a>`
@@ -139,12 +139,13 @@
     }
     return lab;
   }
-  // board final : rôle au-dessus, nom puis objets dessous
-  function finalHTML(c) {
-    const lab = roleLabels(c);
-    return `<span class="mini">${[...c.F.values()].sort((a, b) => U[a.u].cost - U[b.u].cost || M.ROLE_W[b.role] - M.ROLE_W[a.role]).map(f => {
-      const l = lab.get(f.u), have = X.own.has(f.u);
-      return `<span class="cu${have ? ' have' : ''}"><span class="rl ${l ? l[0] : ''}">${l ? l[1] : ''}</span>${tile(f.u, {have, st: f.t, alt: ''})}<span class="un" data-tu="${esc(f.u)}">${esc(shortName(f.u))}</span><span class="ci">${f.its.slice(0, 3).map(i => iimg(i)).join('')}</span></span>`;
+  // board final : rôle au-dessus, nom puis objets dessous. Avec un plan d'emblèmes : plateau adapté, emblèmes sur leur porteur
+  function finalHTML(c, p) {
+    const lab = roleLabels(c), porte = u => p ? p.det.filter(e => e.s && e.sur.includes(u)).map(e => e.i) : [];
+    const l = p ? p.us.map(u => c.F.get(u) || {u, t: 0, its: [], role: 'unit'}) : [...c.F.values()];
+    return `<span class="mini">${l.sort((a, b) => U[a.u].cost - U[b.u].cost || M.ROLE_W[b.role] - M.ROLE_W[a.role]).map(f => {
+      const l = lab.get(f.u), have = X.own.has(f.u), em = porte(f.u), entre = p && !c.F.has(f.u);
+      return `<span class="cu${have ? ' have' : ''}${entre ? ' in' : ''}"><span class="rl ${l ? l[0] : ''}">${l ? l[1] : entre ? 'entre' : ''}</span>${tile(f.u, {have, st: f.t, alt: ''})}<span class="un" data-tu="${esc(f.u)}">${esc(shortName(f.u))}</span><span class="ci">${em.map(i => iimg(i, 'emi')).join('')}${f.its.slice(0, 3 - em.length).map(i => iimg(i)).join('')}</span></span>`;
     }).join('')}</span>`;
   }
   function statTitle(c, s) {
@@ -155,15 +156,22 @@
   /* emblèmes : « +0,5 place » = on finit en moyenne une demi-place plus haut */
   const gp = d => `${d < 0 ? '+' : '−'}${nf(Math.abs(d), 1)} place`;
   const etl = (n, t) => `${n}${T[t].stars ? '★' : ''} ${T[t].name}`;
-  function embTxt(e, p, c) {          // « 7 Pentakill au lieu de 5, sur Locke, en jouant X à la place de Y »
-    if (!e.s) return 'n\'active aucun palier de plus';
-    const ch = !p.plus.length ? '' : p.L > c.F.size ? `, au niveau ${p.L} avec ${p.plus.map(court).join(' et ')}${p.moins.length ? ` (sans ${p.moins.map(court).join(', ')})` : ''}` : `, en jouant ${p.plus.map(court).join(' et ')} à la place de ${p.moins.map(court).join(' et ')}`;
-    if (e.s <= e.ref) return `il libère une place : ${etl(e.s, e.t)} sans ${p.moins.map(court).join(' ni ')}, et ${p.plus.map(court).join(' et ')} ${p.plus.length > 1 ? 'entrent' : 'entre'}${e.sur.length ? `. À poser sur ${e.sur.map(court).join(' et ')}` : ''}`;
-    return `${etl(e.s, e.t)}${e.ref ? ` au lieu de ${e.ref}` : ''}${e.sur.length ? `, sur ${e.sur.map(court).join(' et ')}` : ''}${ch}`;
+  const liste = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' et ' + l[l.length - 1] : l[0] || '';
+  // « 7 Ionic Spark (6 + l'emblème), sur Miss Fortune »
+  const embTxt = e => !e.s ? 'n\'active aucun palier ici' : `${etl(e.s, e.t)} (${e.n}${T[e.t].stars ? '★' : ''} + ${e.k > 1 ? 'tes ' + e.k + ' emblèmes' : 'l\'emblème'})${e.sur.length ? `, sur ${e.sur.map(court).join(' et ')}` : ''}`;
+  // les échanges par rapport au plateau du guide
+  const echange = p => !p.plus.length ? '' : `${liste(p.plus.map(court))} ${p.plus.length > 1 ? 'entrent' : 'entre'} à la place ${/^[AEIOUÉÈ]/.test(court(p.moins[0])) ? 'd\'' : 'de '}${liste(p.moins.map(court))}`;
+  // autour de qui jouer, et ce que font les vrais joueurs qui ont ces emblèmes
+  function autourTxt(p) {
+    const a = p.autour, n = M.lotsDe(S).reduce((s, l) => s + l[1], 0), ces = n > 1 ? 'ces emblèmes' : 'cet emblème';
+    const f = a.x >= 1.25 && a.part >= .03 ? `${pc(a.part)} des joueurs qui ont ${ces} jouent ${court(a.u)} en carry (${pc(a.part0)} d'habitude)` : '';
+    const g = a.a != null && a.a <= a.a0 - .04 ? `place moyenne ${nf(a.a, 2)} au lieu de ${nf(a.a0, 2)}` : '';
+    return `<b>Joue autour de ${esc(court(a.u))}</b>${f || g ? ' : ' + [f, g].filter(Boolean).join(', ') : ''}.`;
   }
   function embLignes(r) {             // dans une carte d'option : ce que tes emblèmes y font, et celui qui manque
-    const lots = M.lotsDe(S), c = r.c, manque = r.parts.filter(p => p.k === 'm' && p.d >= .1), p = lots.length ? M.planEmblemes(c, lots) : null;
-    return (p ? p.det.map(e => { const d = r.parts.find(x => x.k === 'e' && x.id === e.i).d, ok = d <= -.05; return `<p class="eml${ok ? '' : ' nul'}">${iimg(e.i, 'mi')}<span>${ok ? `<b>${gp(d)}</b> ${esc(embTxt(e, p, c))}` : `Emblème ${esc(T[e.t].name)} : peu utile dans cette compo`}</span></p>`; }).join('') : '')
+    const p = r.plan, manque = r.parts.filter(q => q.k === 'm' && q.d >= .1);
+    return (!p ? '' : `<div class="emx2">${p.autour && p.utiles ? `<p class="eml aut">${tile(p.autour.u, {alt: ''})}<span>${autourTxt(p)}</span></p>` : ''}${p.det.map(e =>
+      `<p class="eml${e.s ? '' : ' nul'}">${iimg(e.i, 'mi')}<span>${e.s ? `<b>${esc(etl(e.s, e.t))}</b>${esc(embTxt(e).slice(etl(e.s, e.t).length))}` : `${esc(T[e.t].name)} : n'active rien dans cette compo`}</span></p>`).join('')}${p.plus.length ? `<p class="eml ech"><span>${esc(echange(p))}.</span></p>` : ''}</div>`)
       + manque.map(x => `<p class="eml moins">${iimg(x.id, 'mi')}<span>Beaucoup y jouent l'emblème ${esc(traitDe(x.id))}. Sans lui, <b>${gp(x.d)}</b> environ.</span></p>`).join('');
   }
   const nomPart = p => p.k === 'm' ? 'sans ' + iimg(p.id, 'mi') + 'emblème ' + esc(traitDe(p.id)) : p.k === 'u' ? tile(p.id, {alt: ''}) + esc(court(p.id)) + (p.s > 1 ? ' ' + stars(p.s) : '') : p.k === 'a' ? `<img class="mi" src="${esc(src('g/' + p.id + '.webp'))}" alt="">${esc(AG[p.id]?.name)}` : iimg(p.id, 'mi') + esc(iname(p.id));
@@ -198,17 +206,17 @@
     const lots = M.lotsDe(S); if (!lots.length) return '';
     const pl = M.plateau(S, X.opts), ens = M.ensemble(S);
     const puces = l => l.map(x => `<button type="button" class="emp" data-goto="${esc(x.c.id)}">${tierB(x.c)}${esc(x.c.title)}<em>${gp(x.d)}</em></button>`).join('');
-    return `<div class="blk embk"><h3>${lots.length > 1 || lots[0][1] > 1 ? 'Tes emblèmes' : 'Ton emblème'} <span>place gagnée en moyenne, compo par compo</span></h3>${lots.map(([i, k]) => {
-      const e = pl?.emb.find(x => x.i === i), t = M.EMB[i], sur = e?.sur.length ? `sur <b>${esc(e.sur.map(court).join(' et '))}</b>` : '', L = M.profitent(i, S);
-      const la = !e ? 'Pose-le sur une unité qui n\'a pas déjà ce trait.' : e.s ? `Tout de suite ${sur} : <b class="good">${esc(etl(e.s, t))}</b>.` : e.s5 ? `Tout de suite ${sur} : ${esc(etl(e.s5, t))} dès que ${esc(court(pl.plus))} entre au niveau 5.`
+    return `<div class="blk embk"><h3>${lots.length > 1 || lots[0][1] > 1 ? 'Tes emblèmes' : 'Ton emblème'} <span>les compos viables qui en tirent le plus, et la place gagnée en moyenne</span></h3>
+      ${ens.length ? `<div class="sr emx"><span class="sl">${lots.length > 2 ? 'Plusieurs à la fois' : 'Les deux à la fois'}</span>${puces(ens)}</div>` : ''}${lots.map(([i, k]) => {
+      const e = pl?.emb.find(x => x.i === i), t = M.EMB[i], sur = e?.sur.length ? `sur <b>${esc(e.sur.map(court).join(' et '))}</b>` : '', L = M.profitent(i, S, ens.length ? 3 : 5);
+      const la = !e ? '' : e.s ? `Tout de suite ${sur} : <b class="good">${esc(etl(e.s, t))}</b>.` : e.s5 ? `Tout de suite ${sur} : ${esc(etl(e.s5, t))} dès que ${esc(court(pl.plus))} entre au niveau 5.`
         : e.autre ? `Mets-le sur n'importe quelle unité qui n'est pas ${esc(T[t].name)} : <b class="good">${esc(etl(e.autre, t))}</b> aussitôt.` : `N'active rien sur ton plateau actuel${e.manque > 0 && e.manque < 9 ? ` (il manque ${e.manque}${T[t].stars ? '★' : ''} ${esc(T[t].name)}${e.sur.length ? '' : ' et une unité sans ce trait pour le porter'})` : ''}.`;
       return `<div class="emr">${iimg(i)}<div><p class="em1"><b>${esc(T[t].name)}${k > 1 ? ' ×' + k : ''}</b> <span>${la}</span></p>
-        <div class="sr">${L.length ? `<span class="sl">Profite à</span>${puces(L)}` : '<span class="sp">Aucune compo n\'en profite vraiment : ne choisis pas ton cap pour lui.</span>'}</div></div></div>`; }).join('')}
-      ${ens.length ? `<div class="sr emx"><span class="sl">Plusieurs à la fois</span>${puces(ens)}</div>` : ''}
+        <div class="sr">${L.length ? `<span class="sl">${lots.length > 1 ? 'Seul, il profite à' : 'Profite à'}</span>${puces(L)}` : '<span class="sp">Aucune compo n\'en profite vraiment : ne choisis pas ton cap pour lui.</span>'}</div></div></div>`; }).join('')}
       <p class="sn">Posé sur une unité, un emblème se récupère en la vendant.</p></div>`;
   }
   function optionHTML(o) {
-    const c = o.c, s = o.m.s, e = M.etat(o), pin = S.pin === c.id;
+    const c = o.c, s = o.m.s, e = M.etat(o), pin = S.pin === c.id, ad = o.plan?.utiles ? o.plan : null, n1 = M.lotsDe(S).reduce((a, l) => a + l[1], 0);
     const pos = o.parts.filter(p => p.v >= .12 && p.k !== 'e').sort((a, b) => b.v - a.v).slice(0, 6), neg = o.parts.filter(p => p.v <= -.3 && !'uem'.includes(p.k) && !M.OUTILS.has(p.id)).slice(0, 2);
     const ach = M.achats(S, [{...o, rang: o.rang, w: 1}], 5, true).filter(x => x.pour.length);
     const deb = M.deblocages(o, S).filter(d => S.stage > 2 || !(d.lvl >= 8)).slice(0, 3), pr = M.preuve(c, S);
@@ -218,10 +226,11 @@
         <span class="ml">${esc([STYLE[c.style] || c.lvlText, c.diff ? 'difficulté ' + DIFF[c.diff] : ''].filter(Boolean).join(' · '))}</span></div>
         ${s ? `<div class="os" title="${esc(statTitle(c, s))}"><b>${nf(s.avg, 2)}</b><span>place moy.</span></div>` : ''}</div>
       <div class="et e${e}"><span class="eb"><i style="width:${[6, 34, 67, 100][e]}%"></i></span><b>${ETAT[e]}</b>${pin ? '<span class="pn">ta compo</span>' : ''}</div>
-      ${finalHTML(c)}
-      <div class="trs">${traitBadges(c)}</div>
-      ${pos.length || neg.length ? `<div class="sr"><span class="sl">Tu as déjà</span>${pos.map(p => `<span class="tag it">${nomPart(p)} <em class="pl2">${plus(p.v)}</em></span>`).join('')}${neg.map(p => `<span class="tag it">${nomPart(p)} <em class="mn">${plus(p.v)}</em></span>`).join('')}</div>` : ''}
+      ${ad ? `<p class="emh"><b>Plateau adapté à ${n1 > 1 ? 'tes emblèmes' : 'ton emblème'}</b>${o.plan.d <= -.05 ? `<em title="Gain moyen estimé, par rapport à une compo que ${n1 > 1 ? 'ces emblèmes n\'aident' : 'cet emblème n\'aide'} pas">${gp(o.plan.d)}</em>` : ''}</p>` : ''}
+      ${finalHTML(c, ad)}
+      <div class="trs">${traitBadges(c, ad)}</div>
       ${embLignes(o)}
+      ${pos.length || neg.length ? `<div class="sr"><span class="sl">Tu as déjà</span>${pos.map(p => `<span class="tag it">${nomPart(p)} <em class="pl2">${plus(p.v)}</em></span>`).join('')}${neg.map(p => `<span class="tag it">${nomPart(p)} <em class="mn">${plus(p.v)}</em></span>`).join('')}</div>` : ''}
       ${ach.length ? `<div class="sr"><span class="sl">Prends</span>${ach.map(x => `<span class="tag">${tile(x.u, {alt: ''})}${esc(court(x.u))}${x.double ? ' <em class="sp">doublon</em>' : ''} <em class="sp">${pc(x.p)}</em></span>`).join('')}</div>` : ''}
       ${deb.length ? `<div class="dbl"><span class="sl">Débloque</span>${deb.map(d => `<p>${tile(d.u, {alt: ''})}<span><b>${esc(court(d.u))}</b>${d.lvl ? ` (niv. ${esc(d.lvl)})` : ''} : ${esc(d.txt)}${d.aide.length ? ` <em class="pl2">tu as ${esc(d.aide.map(court).join(', '))}</em>` : ''}</span></p>`).join('')}</div>` : ''}
       <div class="sr"><span class="sl">Composants clés</span>${kk.map(k => iimg(k, 'mi' + (S.comp[k] ? ' ok' : ''))).join('')}${main?.its.length ? `<span class="sp">surtout pour ${esc(court(main.u))}</span>` : ''}</div>
@@ -230,19 +239,20 @@
         pr ? `Parties lancées comme la tienne (${pr.need} unités en commun) et finies ici : place moyenne ${nf(pr.avg, 2)}.` : '',
         c.cont != null ? `Contestée dans ${pc(c.cont)} des parties${c.cont >= .45 ? ' : regarde les autres plateaux avant de t\'engager' : ''}.` : '',
         o.var.length ? `Même départ pour : ${o.var.map(v => esc(v.c.title)).join(', ')}.` : ''].filter(Boolean).join(' ')}</p>
-      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise celle-là'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche complète</button>${cop([...c.F.keys()], c.title, 'Copier le code')}${guide(c)}</div>
+      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise celle-là'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche complète</button>${cop(ad ? ad.us : [...c.F.keys()], c.title + (ad ? ' avec tes emblèmes' : ''), 'Copier le code')}${guide(c)}</div>
     </article>`;
   }
   function viewCap() {
     const h = S.own.length;
     const titre = S.pin ? `Cap : ${X.opts[0].c.title}` : !hasInput() ? 'Début de partie : les caps les plus sûrs du patch' : X.opts[0] && M.etat(X.opts[0]) >= 2 ? `Cap conseillé : ${X.opts[0].c.title}` : 'Rien n\'est joué : garde ces trois options ouvertes';
+    const au = X.opts[0]?.plan, avecQui = au?.utiles && au.autour && !X.opts[0].c.title.includes(court(au.autour.u)) ? `, autour de ${court(au.autour.u)}` : '';
     const lead = S.pin ? 'Les conseils sont centrés sur ta compo. Les options 2 et 3 restent tes portes de sortie.'
       : ({2: h < 3 ? 'Prends ce qui sert plusieurs options, pose le plateau le plus fort et attends un signe (2★, augment, objet) avant de t\'engager.' : 'Joue ton plateau le plus fort maintenant, et achète en priorité ce qui garde deux options ouvertes.',
         3: 'C\'est le moment de choisir : à partir de 3-2, prends l\'option la mieux lancée et clique « Je vise celle-là ».', 4: 'Changer de compo coûte cher maintenant : reste sur ce que tu as déjà construit.'})[S.stage];
     const piv = S.pin ? [] : M.pivots(S, X.opts);
     let det = '';
     if (S.pin) { const o = X.opts[0]; det = `<section class="row open pind"><h3>Ton plan, niveau par niveau</h3>${detHTML(o.c, o, true)}</section>`; }
-    return `<div class="rh"><h2>${esc(titre)}</h2><p class="lead">${lead}</p></div>
+    return `<div class="rh"><h2>${esc(titre + (S.pin || (X.opts[0] && M.etat(X.opts[0]) >= 2) ? avecQui : ''))}</h2><p class="lead">${lead}</p></div>
       ${emblemesHTML()}<div class="now">${plateauHTML()}${achatsHTML()}${objetsHTML()}</div>
       <div class="opts">${X.opts.map(optionHTML).join('')}</div>${det}
       ${piv.length ? `<div class="blk piv"><h3>Ce qui changerait ton cap <span>la compo à regarder si tu touches une de ces pièces</span></h3><div class="pvs">${piv.map(p => `<div class="pv"><button type="button" class="lk2" data-goto="${esc(p.c.id)}">${tierB(p.c)}${esc(p.c.title)}</button><div class="sr">${p.par.map(q => q.k === 'u' ? `<span class="tag">${tile(q.id, {alt: ''})}${esc(court(q.id))}${q.s > 1 ? ' ' + stars(q.s) : ''}</span>` : `<span class="tag it">${iimg(q.id, 'mi')}${esc(iname(q.id))}</span>`).join('')}</div></div>`).join('')}</div></div>` : ''}`;
@@ -350,19 +360,19 @@
   const memoT = new Map();
   function embListe(c) {              // les 22 emblèmes, du plus utile au moins utile dans cette compo
     const lots = M.lotsDe(S), cle = c.id + '|' + lots; if (memoT.has(cle)) return memoT.get(cle);
-    const d0 = M.impact(c, lots), l = EMB_LIST.map(i => {
-      if (S.done[i]) return {i, l1: lots, ai: 1, d: d0 - M.impact(c, lots.filter(x => x[0] !== i)), d2: 0};    // déjà en main : ce qu'il apporte
-      const l1 = M.ajoute(lots, i), d = M.impact(c, l1) - d0; return {i, l1, d, d2: d > -.08 ? M.impact(c, M.ajoute(l1, i)) - d0 : 0};
-    }).sort((a, b) => (b.ai || 0) - (a.ai || 0) || a.d - b.d);
+    const l = EMB_LIST.map(i => {     // ceux en main d'abord ; chacun compté seul
+      const k = S.done[i] || 0, d = M.impact(c, [[i, k || 1]]); return {i, l1: k ? lots : [[i, 1]], ai: k ? 1 : 0, d, d2: d > -.08 ? M.impact(c, [[i, 2]]) : 0};
+    }).sort((a, b) => b.ai - a.ai || a.d - b.d);
     const r = {lots, bons: l.filter(x => x.d <= -.08), deux: l.filter(x => x.d > -.08 && x.d2 <= -.2), nuls: l.filter(x => x.d > -.08 && x.d2 > -.2)};
     memoT.set(cle, r); return r;
   }
   function embTab(c) {
     const {lots, bons, deux, nuls} = embListe(c), act = Object.entries(c.emb?.act || {}).filter(([i, v]) => v >= .1 && M.EMB[i]).sort((a, b) => b[1] - a[1]);
     const ic = l => `<span class="its">${l.map(x => iimg(x.i)).join('')}</span>`;
-    return `<p class="sn">Place gagnée en moyenne avec cet emblème, par rapport à la même compo sans lui.${lots.length ? ' Ceux que tu as sont en premier.' : ''}${act.length ? ` Ici, l'emblème ${act.map(([i, v]) => `${esc(traitDe(i))} sert dans ${pc(v)} des plateaux`).join(', ')}.` : ''}</p>
-      ${bons.length ? `<div class="emg">${bons.map(x => { const p = M.planEmblemes(c, x.l1), e = p.det.find(y => y.i === x.i), m = c.emb?.loc?.[e.t + '|' + e.s]?.[1], g = M.EM.paliers[e.t].find(y => y[0] === e.s)?.[2];
-        return `<div class="emt${S.done[x.i] ? ' ok' : ''}">${iimg(x.i)}<div><b>${esc(T[e.t].name)}</b><p>${e.s ? esc(embTxt(e, p, c)) : 'utile sur des variantes de la compo'}</p>${e.s ? `<small>${T[e.t].stars || !g ? 'estimé' : `mesuré sur ${g.toLocaleString('fr-FR')} parties, ${m ? `dont ${m.toLocaleString('fr-FR')} de cette compo` : 'toutes sur d\'autres compos'}`}</small>` : ''}</div><strong>${gp(x.d)}</strong></div>`; }).join('')}</div>` : '<p class="sn">Aucun emblème ne change vraiment cette compo.</p>'}
+    const pl = lots.length ? M.planEmblemes(c, lots) : null;
+    return `${pl?.utiles ? `<div class="emf"><p class="emh"><b>Avec ${lots.length > 1 || lots[0][1] > 1 ? 'tes emblèmes' : 'ton emblème'}</b></p>${finalHTML(c, pl)}<div class="trs">${traitBadges(c, pl)}</div>${embLignes({plan: pl, parts: []})}</div>` : ''}<p class="sn">Place gagnée en moyenne avec chaque emblème, par rapport à une compo qu'il n'aide pas.${lots.length ? ' Ceux que tu as sont en premier.' : ''}${act.length ? ` Ici, l'emblème ${act.map(([i, v]) => `${esc(traitDe(i))} sert dans ${pc(v)} des plateaux`).join(', ')}.` : ''}</p>
+      ${bons.length ? `<div class="emg">${bons.map(x => { const p = M.planEmblemes(c, x.l1), e = p.det.find(y => y.i === x.i), o = c.emb?.mes?.[x.i], a = M.planEmblemes(c, [[x.i, 1]]).autour;
+        return `<div class="emt${S.done[x.i] ? ' ok' : ''}">${iimg(x.i)}<div><b>${esc(T[e.t].name)}</b><p>${e.s ? esc(embTxt(e)) + (p.plus.length && !x.ai ? '. ' + esc(echange(p)) : '') : a ? `profite surtout à ${esc(court(a.u))}` : 'utile sur des variantes de la compo'}</p>${o ? `<small>vu dans ${o[1].toLocaleString('fr-FR')} parties de cette compo</small>` : ''}</div><strong>${gp(x.d)}</strong></div>`; }).join('')}</div>` : '<p class="sn">Aucun emblème ne change vraiment cette compo.</p>'}
       ${deux.length ? `<div class="sr emn"><span class="sl">Utiles seulement en double</span>${ic(deux)}</div>` : ''}${nuls.length ? `<div class="sr emn"><span class="sl">Presque aucun effet ici</span>${ic(nuls)}</div>` : ''}`;
   }
   function detHTML(c, r, plan) {
@@ -610,7 +620,7 @@
       <li><b>Force</b> : 60 % de statistiques (MetaTFT et OP.GG à parts égales) et 40 % de rang d'expert TFTAcademy. OP.GG corrige un défaut de MetaTFT : une compo de reroll ratée n'y est pas comptée comme telle, ce qui embellit sa moyenne.</li>
       <li><b>Ce que tu as</b> : pour chaque unité, la page regarde dans ${D.debuts.n.toLocaleString('fr-FR')} manches réelles si elle est plus fréquente dans les débuts de cette compo que dans les autres. Une unité que tout le monde joue compte peu, une unité typique compte beaucoup, même si elle ne finit pas dans le plateau final. Une unité sans rapport ne pénalise presque pas.</li>
       <li>Une seule unité compte à moitié : il en faut trois pour dessiner un vrai cap. Les étoiles, les composants et les augments s'ajoutent.</li>
-      <li><b>Emblèmes</b> : la page compare de vrais plateaux aux mêmes unités, avec et sans le palier que l'emblème fait gagner. L'écart de place, compo par compo, change la force de la compo. Un emblème qui n'atteint aucun palier ne compte pas. Smeech est mis de côté, car il fabrique des emblèmes quand il gagne et fausserait la mesure.</li>
+      <li><b>Emblèmes</b> : la page cherche la compo viable qui tire le plus de ceux que tu as. Elle regarde les vraies parties jouées avec chaque emblème et chaque paire : vers quel carry vont les joueurs, et s'il finit mieux que d'habitude. Elle refait ensuite le plateau autour de ce carry : palier atteint, unité posée seulement pour son trait remplacée par une plus utile. Une compo faible ne passe pas devant juste parce que l'emblème y entre. Les emblèmes gagnés en récompense (Smeech, 5 Hyperpop) sont mis de côté : on les reçoit quand on gagne déjà, ils fausseraient la mesure.</li>
     </ul>
     <p><b>Les trois options</b> sont trois plans différents : deux compos presque identiques sont regroupées. <b>« Prends si ça passe »</b> classe les unités selon ce qu'elles apportent à tes options, leur effet immédiat sur ton plateau et la chance réelle de les voir, calculée avec les probabilités du shop.</p>
     <p><b>« Joue ça »</b> estime les combats gagnés à partir des plateaux réels des niveaux 4 et 5. C'est un ordre de grandeur : il ignore les objets, les étoiles et le placement.</p>
