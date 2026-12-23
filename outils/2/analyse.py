@@ -835,7 +835,8 @@ class Choix:
 
     def _equipes(self, porteurs=7, mini=500):
         """autour de qui, et avec qui : pour chaque emblème et ses porteurs les plus attirants, la part des
-        plateaux de niveau 8 et 9 où l'on voit chaque unité"""
+        plateaux de niveau 8 et 9 où l'on voit chaque unité. Et à quel palier du trait : le gain du carry
+        n'est réel que si la compo atteint ce palier (Kayle et l'emblème Pentakill : 7 Pentakill, pas 5)."""
         js = []
         for i in self.emb:
             n0, x, _ = self.vus.get(((i, 1),), (0, {}, 0))
@@ -849,9 +850,20 @@ class Choix:
             for r in self.q("units_unique", f):
                 u, _, k = (r.get("units_unique") or "").rpartition("-")
                 if k == "1" and u in self.U:
-                    c[u] = sum(r["placement_count"])
-            n = c.get(j[1], 0)
-            return {u: v / n for u, v in c.items() if v >= .06 * n and u != j[1]} if n >= 200 else None
+                    c[u] = _moy(r["placement_count"])
+            n, moy = c.get(j[1], (0, 0))
+            if n < 200:
+                return None
+            t, pal = self.E.emb[j[0]], []
+            bps = sorted(set(self.T[t]["bps"]))
+            for r in self.q("traits", f):
+                x, _, k = (r.get("traits") or "").rpartition("_")
+                if x == t and k.isdigit() and 1 <= int(k) <= len(bps):
+                    pal.append((bps[int(k) - 1], *_moy(r["placement_count"])))
+            reste = n - sum(p[1] for p in pal)       # parties où le trait n'est pas actif
+            if reste >= 30:
+                pal.append((0, reste, (n * moy - sum(p[1] * p[2] for p in pal)) / reste))
+            return {u: v[0] / n for u, v in c.items() if v[0] >= .06 * n and u != j[1]}, sorted(pal)
         with ThreadPoolExecutor(self.fils) as ex:
             return {j: x for j, x in zip(js, ex.map(lire, js)) if x}
 
@@ -869,7 +881,8 @@ class Choix:
         return .85 * (n * v + 200 * prevu) / (n + 200)
 
     def exporter(self, uidx):
-        """avec : emblème -> porteur -> unité, % des plateaux, … ; base : porteur -> [parties, place] ;
+        """avec : emblème -> porteur -> unité, % des plateaux, … ; pal : emblème -> porteur -> palier du trait,
+        parties, place, … ; base : porteur -> [parties, place] ;
         vus : « i », « i,i » ou « i,j » -> [parties, effet pour les compos sans rapport, porteur, gain, parties,
         place, porteur, …] ; gains et places en centièmes"""
         num = {i: k for k, i in enumerate(self.emb)}
@@ -881,11 +894,12 @@ class Choix:
                 if u in self.porteurs and n >= 25:
                     l.append([uidx[u], round(100 * self.gain(u, cle)), n, round(100 * a)])
             vus[nom] = [round(n0), round(100 * m)] + [v for z in sorted(l, key=lambda z: (-z[2], z[0])) for v in z]
-        avec = {}
-        for (i, u), x in self.avec.items():
+        avec, pal = {}, {}
+        for (i, u), (x, p) in self.avec.items():
+            pal.setdefault(str(num[i]), {})[str(uidx[u])] = [v for s, n, a in p for v in (s, n, round(100 * a))]
             avec.setdefault(str(num[i]), {})[str(uidx[u])] = [v for a, p in sorted(x.items(), key=lambda z: (-z[1], z[0]))[:24]
                                                              for v in (uidx[a], round(100 * p))]
-        return {"emb": self.emb, "n": self.N, "avec": avec, "vus": vus, "fabrique": [list(x) for x in self.fabrique],
+        return {"emb": self.emb, "n": self.N, "avec": avec, "pal": pal, "vus": vus, "fabrique": [list(x) for x in self.fabrique],
                 "base": {str(uidx[u]): [n, round(100 * a)] for u, (n, a) in sorted(self.base.items())
                          if u in self.porteurs}}
 

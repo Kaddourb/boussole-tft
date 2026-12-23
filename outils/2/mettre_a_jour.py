@@ -677,7 +677,7 @@ def main():
     mains = {c["main"] for c in comps if c.get("main")}
     porteurs = mains | {f[0] for c in comps for f in c["final"]
                         if len(f[2]) >= 2 and "Tank" not in (units[f[0]].get("role") or "")}
-    log("     emblèmes : ce que jouent ceux qui les ont (environ 500 lectures)…")
+    log("     emblèmes : ce que jouent ceux qui les ont (environ 650 lectures, une minute)…")
     choix, valeurs, tri = None, None, None
     try:                                             # qui profite de chaque emblème et de chaque paire
         tri = analyse.Choix(explorateur, analyse.Emblemes(details, units, traits, items, fabrique),

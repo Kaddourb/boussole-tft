@@ -148,6 +148,7 @@
       note: .9,                        // poids d'une place gagnée ; de 0,7 à 1,1 les conseils se valent sur les résultats réels
       guide: .35,                      // poids du plateau du guide face aux plateaux réels
       main: .51, carry: .39, palier: .36,   // parts du porteur principal, des autres carrys et du palier
+      atteint: .3,                     // poids du palier atteint dans le gain du porteur
       attrait: .8,                     // points quand les joueurs vont vraiment vers ce porteur avec ces emblèmes
       avec: .8, vu: .15, unite: 1,     // plateau : équipiers vus avec l'emblème et le carry, unités souvent jouées, valeur propre
       viable: 1,                       // frein des compos faibles qui ne remontent que grâce aux emblèmes
@@ -237,6 +238,25 @@
       const v = vus(l); if (!v) return 1;
       return clamp((v.d.get(u)?.n || 12) / v.n / (b[0] / CX.n), .2, 12);
     }
+    // le gain d'un porteur suppose le palier que visent ses joueurs : bonus si la compo l'atteint, malus sinon
+    function selonPalier(u, i, s) {
+      const x = CX.pal?.[CXI.get(i)]?.[DB.uix.indexOf(u)]; if (!x) return 0;
+      let n = 0, a = 0, b = null;
+      for (let k = 0; k < x.length; k += 3) { n += x[k + 1]; a += x[k + 1] * x[k + 2]; if (x[k] <= s && x[k + 1] >= 30) b = [x[k + 1], x[k + 2]]; }
+      if (!b) return n ? .3 : 0;
+      return clamp(KE.atteint * b[0] / (b[0] + 150) * (b[1] - a / n) / 100, -.3, .5);
+    }
+    // palier du trait qu'atteint le plateau du guide avec cet emblème, et part de ses joueurs qui s'y arrêtent
+    function palierGuide(c, i, k) {
+      const t = EMB[i], st = T[t].stars; let n = 0, h = 0;
+      for (const f of c.F.values()) { const e = st ? etoileDe(c, f.u) : 1; if (lie(f.u, t)) n += e; else h = st ? Math.max(h, e) : h + 1; }
+      return n + (st ? h : Math.min(k, h));
+    }
+    function partPalier(u, i, s) {
+      const x = CX.pal?.[CXI.get(i)]?.[DB.uix.indexOf(u)]; if (!x) return 1;
+      let m = 1, b = 0; for (let k = 0; k < x.length; k += 3) { m = Math.max(m, x[k + 1]); if (x[k] <= s) b = x[k + 1]; }
+      return clamp(b / m, .12, 1);
+    }
     const carrysDe = c => c._car || (c._car = [...c.F.values()].filter(f => f.role === 'carry' || f.role === 'main').map(f => f.u));
     /* ---- 2. dans cette compo */
     function impact(c, lots) {         // en places, négatif = mieux classé qu'une compo que ces emblèmes n'aident pas
@@ -246,6 +266,10 @@
       if (l.length && !c.emb?.dons) {
         const prevu = l => { const m = gainPorteur(c.mainU, l), a = carrysDe(c).filter(u => u !== c.mainU).map(u => gainPorteur(u, l)); return a.length ? KE.main * m + KE.carry * moyenne(a) : .75 * m; };
         r = KE.palier * r + prevu(l);
+        for (const [i, k] of lots) if (CXI.has(i)) {
+          const s = palierGuide(c, i, k), a = carrysDe(c).filter(u => u !== c.mainU).map(u => selonPalier(u, i, s));
+          r += (lots.length > 1 ? .7 : 1) * (KE.main * selonPalier(c.mainU, i, s) + (a.length ? KE.carry * moyenne(a) : 0));
+        }
         // les stats de la compo elle-même corrigent un peu : seules, elles flattent les emblèmes reçus en fin de partie
         for (const [i] of lots) { const o = c.emb?.mes?.[i]; if (o && CXI.has(i)) r += clamp(.4 * o[1] / (o[1] + 400) * (.85 * o[0] - KE.palier * structure(c, [[i, 1]]) - prevu([i])), -.12, .12); }
       } else if (c.emb?.dons) r *= .6;    // compo qui reçoit ses emblèmes en récompense : on ne se fie qu'aux paliers
@@ -255,7 +279,8 @@
     function attraitCompo(c, lots) {   // idem pour la compo, en logarithme
       const l = CX ? listeDe(lots) : []; if (!l.length || c.emb?.dons) return 0;
       const a = carrysDe(c); let s = 0, z = 0;
-      for (const u of a) { const w = u === c.mainU ? 2 : 1; s += w * Math.log(attrait(u, l)); z += w; }
+      const ps = lots.filter(([i]) => CXI.has(i)).map(([i, k]) => [i, palierGuide(c, i, k)]);
+      for (const u of a) { const w = u === c.mainU ? 2 : 1; s += w * (Math.log(attrait(u, l)) + moyenne(ps.map(([i, p]) => Math.log(partPalier(u, i, p))))); z += w; }
       return z ? s / z : 0;
     }
     /* ---- 3. le plateau reconstruit autour du porteur */
@@ -438,7 +463,8 @@
       const f = K.force[st] * (m.note - .6);
       const lots = lotsDe(S), pe = ptsEmblemes(c, S, lots); let emb = pe.reduce((s, p) => s + p.v, 0);
       // on ne force pas une compo faible au seul motif que l'emblème y entre
-      if (lots.length) emb -= Math.min(Math.max(0, emb), KE.viable * Math.max(0, -1.2 - f));
+      // (sauf si elle vit de cet emblème : sa moyenne compte alors les parties jouées sans lui)
+      if (lots.length) emb -= Math.min(Math.max(0, emb), KE.viable * Math.max(0, -1.2 - f) * (1 - Math.min(1, 4 * Math.max(...lots.map(([i]) => c.emb?.act?.[i] || 0)))));
       // colle : à quel point ce que tu as mène à cette compo, emblèmes compris
       return {c, m, force: f, tire, emb, colle: tire + Math.min(2.2, .6 * Math.max(0, pe.reduce((s, p) => s + (p.sert ? p.v : 0), 0))), parts: [...parts, ...pe], score: f + tire + emb};
     }
