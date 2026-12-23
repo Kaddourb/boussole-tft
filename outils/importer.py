@@ -1,10 +1,11 @@
-"""Recopie les deux Boussoles locales vers site/ en version web.
+"""Recopie les trois Boussoles locales vers site/ en version web.
 
 À lancer sur le PC après avoir modifié une Boussole :  python outils/importer.py
 Les dossiers d'origine sont seulement lus. Différences avec la version locale :
 pas de bouton de mise à jour, pas de textes de guides recopiés (un lien suffit),
 pas de référencement par les moteurs de recherche. La version 1 du site a en plus
-la copie du code d'équipe, reprise de la version 2.
+la copie du code d'équipe, reprise de la version 2. Le calcul de la version 3
+utilise tous les cœurs du robot, et démarre ses processus comme sous Windows.
 """
 import os
 import re
@@ -15,10 +16,12 @@ import alleger
 ICI = os.path.dirname(os.path.abspath(__file__))
 DEPOT = os.path.dirname(ICI)
 PARENT = os.path.dirname(DEPOT)
-VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2"}
+VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2", "3": "Boussole TFT 3"}
 FICHIERS = {"1": ["index.html", "style.css", "app.js"],
-            "2": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js"]}
-SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py"]}
+            "2": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js"],
+            "3": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js", "forge.js", "combat.js", "onglets.js"]}
+SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py"],
+           "3": ["mettre_a_jour.py", "analyse.py", "forger.py", "fabrique.py", "compos.py", "combat.py", "exporter.py"]}
 
 RIOT = ("<p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni approuvé ni sponsorisé par Riot Games, "
         "et ne reflète pas ses opinions. Teamfight Tactics et ses images appartiennent à Riot Games, Inc.</p>")
@@ -58,11 +61,10 @@ def remplacer(s, motif, par, regex=False):
 
 
 def page(s, v):
-    autre = "2" if v == "1" else "1"
+    lien, texte = ("../", "Autres versions") if v == "3" else ("../3/", "Voir la version 3")
     s = remplacer(s, "<title>", '<meta name="robots" content="noindex, nofollow">\n<title>')
     s = remplacer(s, r'<div class="majw">.*?</div>',
-                  f'<div class="majw"><a class="majb" href="../{autre}/" style="text-decoration:none">'
-                  f'Voir la version {autre}</a></div>', True)
+                  f'<div class="majw"><a class="majb" href="{lien}" style="text-decoration:none">{texte}</a></div>', True)
     s = remplacer(s, r'(?<=id="err" hidden>)[^<]*', ERREUR, True)
     s = remplacer(s, r"<p>Rien ne lit le jeu.*?</p>",
                   "<p>Rien ne lit le jeu : tu entres tes infos toi-même. Elles restent dans ton navigateur.</p>\n  "
@@ -73,7 +75,8 @@ def page(s, v):
 
 
 def code(s, v):
-    s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
+    if v != "3":
+        s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
     if v == "1":
         for avant, apres in COPIE_V1:
             s = remplacer(s, avant, apres)
@@ -81,10 +84,19 @@ def code(s, v):
     return remplacer(s, " jours : pense à mettre à jour.</b>", " jours.</b>")
 
 
-def collecte(s):
+def collecte(s, v):
     """Le robot en ligne s'annonce comme tel, au lieu de se présenter comme un navigateur."""
-    s = remplacer(s, r'UA = \(".*?"\s*".*?"\)', 'UA = "tft-comps-updater/1.0"', True)
+    if v == "3":
+        remplacer(s, 'UA = "tft-comps-updater/1.0"', "")      # déjà le cas : on vérifie seulement
+    else:
+        s = remplacer(s, r'UA = \(".*?"\s*".*?"\)', 'UA = "tft-comps-updater/1.0"', True)
     return remplacer(s, r'    if origin:\n        headers\["Origin"\].*?\n        headers\["Referer"\].*?\n', "", True)
+
+
+def calcul(s):
+    s = remplacer(s, "(os.cpu_count() or 2) - 2", "os.cpu_count() or 2")
+    s = remplacer(s, "ProcessPoolExecutor(n, initializer", 'ProcessPoolExecutor(n, mp_context=multiprocessing.get_context("spawn"), initializer')
+    return remplacer(s, "\nimport os\n", "\nimport multiprocessing\nimport os\n")
 
 
 def main():
@@ -95,7 +107,7 @@ def main():
             ecrire(os.path.join(dst, f), page(s, v) if f == "index.html" else code(s, v) if f == "app.js" else s)
         for f in SCRIPTS[v]:
             s = lire(os.path.join(src, f))
-            ecrire(os.path.join(ICI, v, f), collecte(s) if f == "mettre_a_jour.py" else s)
+            ecrire(os.path.join(ICI, v, f), collecte(s, v) if f == "mettre_a_jour.py" else calcul(s) if f == "fabrique.py" else s)
         shutil.copytree(os.path.join(src, "img"), os.path.join(dst, "img"), dirs_exist_ok=True)
         shutil.copytree(os.path.join(src, "data"), os.path.join(dst, "data"), dirs_exist_ok=True)
         n = alleger.alleger(os.path.join(dst, "data", "data.js"))

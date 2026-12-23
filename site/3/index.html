@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Boussole TFT 3</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='15' fill='%23ff3d8b'/><path d='M22 9l-4 10-8 4 4-10z' fill='%23140c16'/><circle cx='16' cy='16' r='2' fill='%23d4ff3a'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="hd">
+    <h1>Boussole TFT <b>3</b></h1>
+    <p class="sub" id="sub"></p>
+    <div class="majw"><a class="majb" href="../" style="text-decoration:none">Autres versions</a></div>
+    <div class="ctl">
+      <span class="cl" id="stl">Stage</span>
+      <div class="seg" id="stage" role="group" aria-labelledby="stl">
+        <button type="button" data-v="2">2</button>
+        <button type="button" data-v="3">3</button>
+        <button type="button" data-v="4">4+</button>
+      </div>
+      <button class="nwp" id="clear" type="button">Nouvelle partie</button>
+    </div>
+  </div>
+</header>
+
+<div class="err" id="err" hidden>Les données n'ont pas pu être chargées. Recharge la page dans un moment.</div>
+
+<main id="main">
+  <div class="left">
+    <section class="pick" aria-label="Ce que tu as">
+      <div class="ph2"><h2>Ce que tu as</h2><button class="btn" id="undo" type="button" disabled>Annuler</button></div>
+      <div class="mine" id="mine"></div>
+      <div class="traits" id="traits"></div>
+      <h3>Composants <span>clic : +1 · clic droit : −1</span></h3>
+      <div class="cmp" id="cmp"></div>
+      <h3>Emblèmes <span>ceux que tu as déjà</span></h3>
+      <div class="cmp embs" id="embs"></div>
+      <h3><label for="augq">Mes augments</label></h3>
+      <div class="aug">
+        <div class="augchips" id="augchips"></div>
+        <input type="search" id="augq" placeholder="Chercher un augment…" autocomplete="off">
+        <div class="augsug" id="augsug" role="listbox"></div>
+      </div>
+      <details class="done" id="donebox">
+        <summary>Autres objets terminés <span id="donecount"></span></summary>
+        <div class="dgrid" id="done"></div>
+      </details>
+    </section>
+    <section class="champs" aria-label="Champions">
+      <div class="qk"><label class="vh" for="q">Ajouter un champion</label>
+        <input type="search" id="q" placeholder="Tape un nom, Entrée pour l'ajouter (« jax 2 » : 2★)" autocomplete="off"></div>
+      <p class="hint" id="qh">Clic : 1★ → 2★ → 3★. Clic droit : retirer. Les pastilles <i class="nb n1">1</i><i class="nb n2">2</i><i class="nb n3">3</i> disent à quelles options sert le champion.</p>
+      <div id="units"></div>
+    </section>
+  </div>
+
+  <section class="res" aria-label="Conseils">
+    <div class="tabs vt" id="vt" role="tablist" aria-label="Affichage">
+      <button type="button" role="tab" class="tab" data-view="cap">Mon cap</button>
+      <button type="button" role="tab" class="tab" data-view="ouv">Ouvertures</button>
+      <button type="button" role="tab" class="tab" data-view="comps">Compos</button>
+      <button type="button" role="tab" class="tab" data-view="lab">Atelier</button>
+      <button type="button" role="tab" class="tab" data-view="duel">Combat</button>
+      <button type="button" role="tab" class="tab" data-view="augs">Augments</button>
+      <button type="button" role="tab" class="tab" data-view="meta">Méta</button>
+      <button type="button" role="tab" class="tab" data-view="memo">Mémo</button>
+    </div>
+    <div class="bar" id="bar" hidden>
+      <select id="sort" aria-label="Trier">
+        <option value="best">Meilleur choix</option>
+        <option value="tire">Colle à ce que j'ai</option>
+        <option value="meta">Force seule</option>
+        <option value="avg">Place attendue</option>
+        <option value="cont">Moins contestée</option>
+      </select>
+      <select id="rank" aria-label="Rang des statistiques">
+        <option value="tous">Stats : tous rangs</option>
+        <option value="platine">Stats : Platine+</option>
+        <option value="diamant">Stats : Diamant+</option>
+        <option value="master">Stats : Master+</option>
+      </select>
+      <select id="style" aria-label="Style de compo">
+        <option value="">Tous les styles</option>
+        <option value="reroll1">Reroll 1 PO</option>
+        <option value="reroll2">Reroll 2 PO</option>
+        <option value="reroll3">Reroll 3 PO</option>
+        <option value="fast8">Fast 8</option>
+        <option value="fast9">Fast 9</option>
+        <option value="std">Standard</option>
+      </select>
+      <select id="mint" aria-label="Force minimale">
+        <option value="">Toutes les forces</option>
+        <option value="B">B et plus</option>
+        <option value="A">S et A seulement</option>
+      </select>
+    </div>
+    <div id="view" role="tabpanel"></div>
+  </section>
+</main>
+
+<footer>
+  <details class="how"><summary>Comment les conseils sont calculés</summary><div id="howto"></div></details>
+  <p id="src"></p>
+  <p>Rien ne lit le jeu : tu entres tes infos toi-même. Elles restent dans ton navigateur.</p>
+  <p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni approuvé ni sponsorisé par Riot Games, et ne reflète pas ses opinions. Teamfight Tactics et ses images appartiennent à Riot Games, Inc.</p>
+</footer>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script src="data/data.js"></script>
+<script src="data/images.js"></script>
+<script src="data/calculs.js"></script>
+<script src="regles.js"></script>
+<script src="code.js"></script>
+<script src="forge.js"></script>
+<script src="combat.js"></script>
+<script src="moteur.js"></script>
+<script src="onglets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

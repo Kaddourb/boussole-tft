@@ -1,9 +1,10 @@
 # Boussole TFT
 
-Deux versions d'un petit outil d'aide au choix de compo sur Teamfight Tactics.
+Trois versions d'un petit outil d'aide au choix de compo sur Teamfight Tactics.
 Il ne lit pas le jeu : on entre ses unités à la main.
 
-- `site/` : les pages publiées (`1/` et `2/`)
+- `site/` : les pages publiées (`1/`, `2/` et `3/`)
+- La version 3 construit ses propres compos à partir des résultats de parties
 - `outils/` : collecte quotidienne des données et import depuis les versions locales
 - `.github/workflows/site.yml` : mise à jour et publication automatiques
 
