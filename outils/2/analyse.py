@@ -3,6 +3,7 @@
 Bibliothèque standard uniquement. Utilisé par mettre_a_jour.py :
   - lire_opgg      : deuxième avis sur la force des compos (OP.GG)
   - codes_equipe   : numéro de chaque champion dans le planificateur d'équipe du jeu
+  - Emblemes       : ce que change chaque emblème dans chaque compo
   - Debuts         : ce que disent les vraies parties sur les niveaux 4 à 7
       .profils()   : quelles unités on voit en début de partie, par compo
       .force()     : ce que chaque unité et chaque trait apporte au taux de victoire en combat
@@ -433,3 +434,249 @@ class Debuts:
                 out.append([g, sorted(uidx[u] for u in b), round(w / n, 3),
                             [[c, k, round(s / k, 2)] for c, (k, s) in sorted(d.items(), key=lambda x: -x[1][0])]])
         return out
+
+
+# ------------------------------------------------------------------ emblèmes
+
+class Emblemes:
+    """Ce que change un emblème dans chaque compo, mesuré sur les vraies parties.
+
+    MetaTFT donne les plateaux finaux avec leurs paliers de traits. Un palier trop haut pour les
+    unités posées trahit un emblème : on compare alors les MÊMES unités, au même niveau, avec et
+    sans lui. L'écart de place moyenne est l'effet du palier gagné.
+
+    Deux pièges évités :
+      - comparer simplement « joueurs avec l'emblème » et « sans » : ceux qui survivent plus
+        longtemps ont plus d'objets, l'effet serait gonflé (2 places au lieu d'une) ;
+      - les unités qui fabriquent des emblèmes en combat (Smeech) : là, l'emblème est la
+        conséquence de la victoire. Leurs plateaux sont écartés.
+    """
+    ECART = 2.2                  # dispersion d'une place finale, pour doser la confiance
+
+    def __init__(self, details, units, traits, items, generateurs=()):
+        self.U, self.T, self.gen = units, traits, set(generateurs)
+        self.D = details
+        self.emb = {i: x["traits"][0] for i, x in items.items()
+                    if x["kind"] == "emblem" and x["traits"] and x["traits"][0] in traits}
+        self.inv = {t: i for i, t in self.emb.items()}
+        self.rows = {cid: self._lire(d) for cid, d in details.items()}
+        self.porte = {}          # part des joueurs qui portent l'emblème, par compo
+        for cid, d in details.items():
+            n = (d.get("overall") or {}).get("count") or 0
+            for x in d.get("itemNames") or []:
+                if x["itemNames"] in self.emb and n:
+                    self.porte[cid, x["itemNames"]] = min(1, x["count"] / n)
+        self.bp = {t: self._paliers(t) for t in set(self.emb.values())}
+        self.effets = self._mesurer()
+        self.table = self._table()
+
+    def _lire(self, d):
+        """[(niveau, unités, parties, place, {trait: niveau affiché})], sans les plateaux piégés"""
+        out = []
+        for L, rs in (d.get("options") or {}).items():
+            for r in rs or []:
+                us = [u for u in (r.get("units_list") or "").split("&") if u]
+                if not us or not r.get("count") or any(u not in self.U for u in us) or self.gen & set(us):
+                    continue
+                tl = {}
+                for x in (r.get("traits_list") or "").split("&"):
+                    t, _, k = x.rpartition("_")
+                    if t in self.inv and k.isdigit():
+                        tl[t] = int(k)
+                out.append((int(L), tuple(sorted(us)), r["count"], r["avg"], tl))
+        return out
+
+    def compte(self, us, t):
+        return sum(t in self.U[u]["traits"] for u in us)
+
+    # ---- unités nécessaires pour chaque niveau de trait affiché
+    def _paliers(self, t):
+        bps = self.T[t]["bps"]
+        if self.T[t]["stars"]:
+            return {i + 1: b for i, b in enumerate(bps)}
+        if bps and len(set(bps[:-1])) == len(bps[:-1]):            # cas normal (le dernier peut être doublé)
+            return {i + 1: b for i, b in enumerate(bps)}
+        # paliers absents ou en double dans les données : on les retrouve d'après les plateaux
+        vu, porteurs = defaultdict(lambda: defaultdict(int)), defaultdict(float)
+        for cid, rows in self.rows.items():
+            p = self.porte.get((cid, self.inv[t]), 0)
+            for _, us, n, _, tl in rows:
+                k = self.compte(us, t)
+                if k:
+                    vu[k][tl.get(t, 0)] += n
+                    porteurs[k] += n * p
+        out = {}
+        for l in sorted({l for x in vu.values() for l in x if l}):
+            part = {k: x[l] / sum(x.values()) for k, x in vu.items()}
+            net = [k for k in sorted(part) if part[k] >= .6]
+            if net:
+                s = net[0]
+                # personne n'y est avec un cran de moins, alors que l'emblème est porté ? c'est qu'il
+                # comptait dans ce palier : le vrai seuil est un cran plus haut
+                if not bps and s - 1 in vu and vu[s - 1][l] < .4 * porteurs[s - 1]:
+                    s += 1
+                out[l] = s
+            else:                                                 # variante rare d'un palier (True Damage)
+                rare = [k for k in sorted(part) if part[k] >= .01]
+                if rare:
+                    out[l] = rare[0]
+        return out
+
+    def seuils(self, t):
+        return sorted(set(self.bp[t].values()))
+
+    def rang(self, t, n):
+        return sum(n >= b for b in self.seuils(t))
+
+    # ---- mêmes unités, avec et sans le palier en plus
+    def _mesurer(self):
+        out = {}
+        for cid, rows in self.rows.items():
+            g = defaultdict(list)
+            for L, us, n, avg, tl in rows:
+                plus = []
+                for t, l in tl.items():
+                    s = self.bp[t].get(l)
+                    if s and not self.T[t]["stars"] and s > self.compte(us, t):
+                        plus.append((t, s))
+                g[L, us].append((n, avg, plus))
+            for (L, us), xs in g.items():
+                sans = [(n, a) for n, a, p in xs if not p]
+                if not sans:
+                    continue
+                N = sum(n for n, _ in sans)
+                A = sum(n * a for n, a in sans) / N
+                for n, a, p in xs:
+                    if len(p) == 1:
+                        (t, s), = p
+                        k = self.compte(us, t)
+                        if s == k + 1:                            # exactement un emblème
+                            w = n * N / (n + N)
+                            e = out.setdefault((t, s), {}).setdefault(cid, [0.0, 0.0, 0])
+                            e[0] += w
+                            e[1] += w * (a - A)
+                            e[2] += n
+        return out
+
+    def _style(self, t, s):
+        """force affichée du palier (bronze, argent, or…) ; à défaut, son ordre"""
+        for b, y in zip(self.T[t]["bps"], self.T[t]["sty"]):
+            if b == s:
+                return min(y, 4)
+        i = self.seuils(t).index(s)
+        return (1, 3, 4)[min(i, 2)]
+
+    def _table(self, sauf=None):
+        """(trait, palier) -> effet moyen, ramené vers la moyenne des paliers de même force"""
+        brut, sty = {}, defaultdict(lambda: [0.0, 0.0])
+        for (t, s), per in self.effets.items():
+            w = sum(min(e[0], 1500) for c, e in per.items() if c != sauf)
+            if w >= 25:
+                brut[t, s] = (w, sum(min(e[0], 1500) * e[1] / e[0] for c, e in per.items() if c != sauf) / w)
+                q = sty[self._style(t, s)]
+                q[0] += min(w, 600)
+                q[1] += min(w, 600) * brut[t, s][1]
+        tot = [sum(q[i] for q in sty.values()) for i in (0, 1)]
+        moy = tot[1] / tot[0] if tot[0] else -.3
+        base = {y: (sty[y][1] + 300 * moy) / (sty[y][0] + 300) if y in sty else moy for y in range(0, 7)}
+        k = (self.ECART / .25) ** 2
+        out = {}
+        for t in self.bp:
+            for s in self.seuils(t):
+                w, m = brut.get((t, s), (0, 0))
+                b = base[self._style(t, s)]
+                out[t, s] = (w * m + k * b) / (w + k)
+        return out
+
+    def effet(self, cid, t, s, table=None, propre=True):
+        """effet du palier s du trait t dans cette compo : mesure locale + moyenne de toutes les compos"""
+        m = (table or self.table)[t, s]
+        e = self.effets.get((t, s), {}).get(cid) if propre else None
+        if not e:
+            return m
+        k = (self.ECART / .15) ** 2
+        return (e[1] + k * m) / (e[0] + k)
+
+    # ---- plateaux de fin de partie d'une compo, sans l'effet des emblèmes
+    def plateaux(self, cid, par_niveau=26):
+        """[[niveau, part, écart de place avec la moyenne du niveau, unités]] ; les parts d'un niveau
+        tiennent compte du niveau où les parties se finissent."""
+        g = defaultdict(lambda: [0, 0.0, 0, 0.0])
+        for L, us, n, avg, tl in self.rows.get(cid) or []:
+            if L < 7:
+                continue
+            e = g[L, us]
+            up = [(t, self.bp[t][l]) for t, l in tl.items()
+                  if l in self.bp[t] and not self.T[t]["stars"] and self.bp[t][l] > self.compte(us, t)]
+            if up:                                    # joué avec un emblème : on retire son effet
+                e[2] += n
+                e[3] += n * (avg - sum(self.effet(cid, t, s) for t, s in up))
+            else:
+                e[0] += n
+                e[1] += n * avg
+        fin = {int(x["level"]): x["count"] for x in self.D[cid].get("final_levels") or []}
+        out = []
+        for L in sorted({L for L, _ in g}):
+            xs = [(us, a + c, (b if a >= 60 else b + d) / (a if a >= 60 else a + c)) for (l, us), (a, b, c, d) in g.items() if l == L]
+            tot = sum(n for _, n, _ in xs)
+            if tot < 150:
+                continue
+            m = sum(n * a for _, n, a in xs) / tot
+            xs.sort(key=lambda x: (-x[1], x[0]))
+            for us, n, a in xs[:par_niveau]:
+                out.append([L, n / tot * fin.get(L, 0), n * (a - m) / (n + 300), us])
+        z = sum(x[1] for x in out) or 1
+        return [[L, p / z, d, us] for L, p, d, us in out]
+
+    def part_active(self, cid):
+        """part des plateaux où un emblème fait vraiment gagner un palier : sert à savoir ce que vaut
+        la compo quand on ne l'a pas"""
+        n, tot = defaultdict(int), 0
+        for L, us, k, avg, tl in self.rows.get(cid) or []:
+            tot += k
+            for t, l in tl.items():
+                if not self.T[t]["stars"] and self.bp[t].get(l, 0) > self.compte(us, t):
+                    n[t] += k
+        return {self.inv[t]: v / tot for t, v in n.items()} if tot else {}
+
+    # ---- ce que lit la page
+    ETOILES = .4          # traits comptés en étoiles (K/DA) : leur effet n'est pas mesurable sur des
+                          # plateaux identiques, et les résultats réels le montrent bien plus faible
+
+    def exporter(self, uidx):
+        pal = {}
+        for t in self.bp:
+            k = self.ETOILES if self.T[t]["stars"] else 1
+            pal[t] = [[s, round(self.table[t, s] * k, 3),
+                       sum(e[2] for e in self.effets.get((t, s), {}).values())] for s in self.seuils(t)]
+        return {"paliers": pal, "ecartes": sorted(self.gen),
+                "plateaux": {cid: [[L, round(p, 4), round(d, 2), [uidx[u] for u in us]]
+                                   for L, p, d, us in self.plateaux(cid, 20) if p >= .0005] for cid in self.D}}
+
+    def pour_compo(self, cid):
+        """loc : effets propres à la compo ; act : part des plateaux où l'emblème sert ;
+        port : porteurs habituels ; s3, s1 : unités jouées 3 étoiles ou 1 étoile"""
+        d = self.D.get(cid)
+        if not d:
+            return {}
+        loc = {f"{t}|{s}": [round(self.effet(cid, t, s), 3), per[cid][2]]
+               for (t, s), per in self.effets.items() if cid in per and per[cid][0] >= 40}
+        port = {}
+        for x in d.get("itemNames") or []:
+            i = x["itemNames"]
+            if i in self.emb:
+                us = [(u["units"], u["count"] * math.exp(-.6 * (u.get("place_change") or 0))) for u in x.get("units") or []
+                      if u["units"] in self.U and u["units"] not in self.gen and u["count"] >= 20
+                      and self.emb[i] not in self.U[u["units"]]["traits"]]
+                if us:
+                    port[i] = [u for u, _ in sorted(us, key=lambda y: (-y[1], y[0]))][:4]
+        s3, s1 = [], []
+        for u in d.get("unit_stats") or []:
+            if u["unit"] in self.U and (u.get("pcnt") or 0) >= .03:
+                ts = u.get("tiers") or []
+                if sum(t["pcnt"] for t in ts if t["tier"] >= 3) >= .5:
+                    s3.append(u["unit"])
+                elif sum(t["pcnt"] for t in ts if t["tier"] >= 2) < .5:
+                    s1.append(u["unit"])
+        return {"loc": loc, "act": {i: round(v, 3) for i, v in self.part_active(cid).items() if v >= .03},
+                "port": port, "s3": sorted(s3), "s1": sorted(s1)}

@@ -2,12 +2,13 @@
 /* Boussole TFT 2 : le moteur. Aucun affichage ici, tout est testable seul.
 
    Principe : chaque compo reçoit des points.
-     points = force (stats + experts) + indices (ce que tu as)
+     points = force (stats + experts) + indices (ce que tu as) + emblèmes
    Un indice répond à : « quand on voit cette unité (ou cet objet) en début de partie,
    de combien cette compo devient-elle plus probable que d'habitude ? ». C'est mesuré sur
    les plateaux réellement joués, pas réglé à la main. Une unité que tout le monde joue
    (Taric) dit peu de chose ; une unité typique d'une compo (Qiyana) en dit beaucoup.
-   Une unité inutile à une compo ne la pénalise presque pas. */
+   Une unité inutile à une compo ne la pénalise presque pas. Un emblème n'est pas un indice : il
+   change vraiment la force de la compo, d'un nombre de places mesuré (voir « emblèmes »). */
 (function (root) {
   root.MOTEUR = function (D, R) {
     const U = D.units, T = D.traits, IT = D.items, AG = D.augs, DB = D.debuts || {uix: [], cix: [], boards: [], force: {base: {}, w: {}}};
@@ -129,6 +130,98 @@
       return {note: (wS * (s ? s.stat : 0) + wT * tier) / (wS + wT), s, tier, wS, wT};
     }
 
+    /* ---------------------------------------------------------------- emblèmes
+       Pour chaque compo, on part de ses vrais plateaux de fin de partie et on regarde quel palier
+       l'emblème fait gagner sur chacun (effets mesurés par la mise à jour, en places). Un plateau
+       peu joué devient intéressant si l'emblème y débloque un gros palier : la moyenne « douce »
+       ci-dessous laisse les joueurs s'y adapter. On couvre ainsi le palier direct, l'unité à
+       remplacer, le niveau 9, les paires d'emblèmes, le double exemplaire et l'emblème inutile. */
+    const EM = D.emblemes || {paliers: {}, plateaux: {}};
+    const KE = {
+      tau: .35,                        // souplesse : en places, ce qu'il faut gagner pour changer de plateau
+      suite: [1, .75, .6],             // plusieurs emblèmes différents : 0,53 place mesurée au lieu de 0,61
+      copie: .45,                      // le même en double : 0,23 mesuré au lieu de 0,58
+      note: .9,                        // poids d'une place gagnée ; de 0,7 à 1,1 les conseils se valent sur les résultats réels
+      guide: .35,                      // poids du plateau du guide face aux plateaux réels
+      manque: {2: 0, 3: .4, 4: .8},    // sans l'emblème dont la compo vit : au stage 2, on peut encore l'avoir
+    };
+    const EMB = {}, EMBDE = {};        // emblème -> trait, trait -> emblème
+    for (const i in IT) { const t = IT[i].kind === 'emblem' && IT[i].traits[0]; if (t && EM.paliers[t]) { EMB[i] = t; EMBDE[t] = i; } }
+    const lie = (u, t) => U[u].traits.includes(t);
+    const lotsDe = S => Object.entries(S.done || {}).filter(([i, n]) => n && EMB[i]).sort((x, y) => x[0] < y[0] ? -1 : 1);
+    const ajoute = (lots, i) => (lots.some(l => l[0] === i) ? lots.map(l => l[0] === i ? [i, l[1] + 1] : l) : [...lots, [i, 1]]).sort((x, y) => x[0] < y[0] ? -1 : 1);
+    const etoileDe = (c, u) => c.F.get(u)?.t || (c.emb?.s3?.includes(u) ? 3 : c.emb?.s1?.includes(u) ? 1 : 2);
+    const effet = (c, t, s, v) => c.emb?.loc?.[t + '|' + s]?.[0] ?? v;
+
+    // ce que ces emblèmes apportent à ce plateau précis
+    function gainPlateau(c, us, lots) {
+      const det = lots.map(([i, k]) => {
+        const t = EMB[i], st = T[t].stars, libres = []; let n = 0;
+        for (const u of us) if (lie(u, t)) n += st ? etoileDe(c, u) : 1; else libres.push(st ? etoileDe(c, u) : 1);
+        if (st) libres.sort((x, y) => y - x);         // K/DA : on le met sur l'unité qui a le plus d'étoiles
+        let m = n, g = 0, s1 = 0;
+        for (let j = 0; j < Math.min(k, libres.length); j++) {
+          const m2 = m + libres[j];
+          for (const [s, v] of EM.paliers[t]) if (s > m && s <= m2) { g += effet(c, t, s, v) * (j ? KE.copie : 1); s1 = s; }
+          m = m2;
+        }
+        return {i, t, k, n, m, s: s1, g: Math.min(0, g)};
+      });
+      const o = det.map(d => d.g).sort((x, y) => x - y);
+      return {g: o.reduce((s, g, j) => s + g * KE.suite[Math.min(j, 2)], 0), det};
+    }
+    function finsDe(c) {               // plateaux de fin : [{L, p, d, us}], celui du guide compris
+      if (c._fins) return c._fins;
+      const g = [...c.F.keys()], l = (EM.plateaux[c.cid] || []).map(([L, p, d, us]) => ({L, p, d, us: us.map(i => DB.uix[i])}));
+      const w = !l.length ? 1 : c.src !== 'ta' ? 0 : c.j < .7 ? .6 : KE.guide;
+      if (w) { for (const x of l) x.p *= 1 - w; l.push({L: g.length, p: w, d: 0, us: g}); }
+      const by = {}; for (const x of l) (by[x.L] = by[x.L] || []).push(x);
+      c._niv = Object.values(by).map(xs => { const z = xs.reduce((s, x) => s + x.p, 0); return {xs, z, b: xs.reduce((s, x) => s + x.p / z * Math.exp(-x.d / KE.tau), 0)}; }).filter(n => n.z > 0);
+      return (c._fins = l);
+    }
+    const memoE = new Map();
+    function impact(c, lots) {         // en places, négatif = mieux classé
+      if (!lots.length) return 0;
+      const cle = c.id + '|' + lots.join(';'); if (memoE.has(cle)) return memoE.get(cle);
+      finsDe(c);
+      let r = 0;
+      for (const {xs, z, b} of c._niv) r += z * KE.tau * (Math.log(b) - Math.log(xs.reduce((s, x) => s + x.p / z * Math.exp(-(x.d + gainPlateau(c, x.us, lots).g) / KE.tau), 0)));
+      if (memoE.size > 60000) memoE.clear();
+      memoE.set(cle, r); return r;
+    }
+    function porteurs(c, i, us, k = 1, pris = []) {      // qui le porte sur ce plateau (jamais une unité qui a déjà le trait)
+      const t = EMB[i], habit = c?.emb?.port?.[i] || [], st = T[t].stars;
+      const val = u => { const h = habit.indexOf(u), f = c?.F.get(u); return (h >= 0 ? 6 - h : 0) + (st && c ? 4 * etoileDe(c, u) : 0) + (f && f.role !== 'unit' ? -.6 : .4) + (pris.includes(u) ? -.5 : 0) + .05 * U[u].cost; };
+      const l = us.filter(u => !lie(u, t)), auto = habit.some(u => l.includes(u)) ? null : porteur(i, l);
+      return l.sort((x, y) => (y === auto) - (x === auto) || val(y) - val(x)).slice(0, k);
+    }
+    // comment jouer ces emblèmes dans la compo : plateau conseillé au plus près de celui affiché
+    function planEmblemes(c, lots) {
+      const ref = [...c.F.keys()], N = ref.length, R0 = new Set(ref), fins = finsDe(c), clef = us => us.slice().sort().join();
+      const d0 = fins.find(x => x.L === N && clef(x.us) === clef(ref))?.d || 0;
+      let best = {us: ref, L: N, plus: [], moins: [], ...gainPlateau(c, ref, lots)}; best.v = best.g;
+      for (const x of fins) {
+        if (x.L !== N && x.L !== N + 1) continue;
+        const plus = x.us.filter(u => !R0.has(u)), moins = ref.filter(u => !x.us.includes(u));
+        if (!plus.length || moins.length > (x.L > N ? 1 : 2)) continue;
+        // on ne change le plateau que pour l'emblème, pas parce que ce plateau est meilleur de toute façon
+        const y = gainPlateau(c, x.us, lots), v = y.g + Math.max(0, x.d - d0) + .14 * moins.length + (x.L > N ? .22 : 0);
+        if (v < best.v - .02) best = {us: x.us, L: x.L, plus, moins, ...y, v};
+      }
+      const pris = [];
+      for (const e of best.det) { e.sur = porteurs(c, e.i, best.us, e.k, pris); pris.push(...e.sur); const n = ref.reduce((s, u) => s + (!lie(u, e.t) ? 0 : T[e.t].stars ? etoileDe(c, u) : 1), 0); e.ref = Math.max(0, ...EM.paliers[e.t].map(p => p[0]).filter(s => s <= n)); }
+      return {...best, d: impact(c, lots)};
+    }
+    // points de classement : l'emblème change la force de la compo ; et une compo qui vit d'un
+    // emblème (Pentakill, Fête à la piscine…) vaut moins que sa moyenne quand on ne l'a pas
+    function ptsEmblemes(c, S, lots) {
+      const k = K.force[S.stage] * KE.note, tenus = new Set(lots.map(l => l[0])), act = c.emb?.act || {}, parts = [];
+      const d = impact(c, lots), seuls = lots.map(l => impact(c, [l])), z = seuls.reduce((a, b) => a + b, 0);
+      lots.forEach(([i, n], j) => { const di = z ? seuls[j] * d / z : 0; parts.push({k: 'e', id: i, n, d: di, v: -k * (di - (act[i] || 0) * impact(c, [[i, 1]]))}); });
+      for (const i in act) if (!tenus.has(i) && EMB[i]) { const d = act[i] * impact(c, [[i, 1]]); if (d <= -.03) parts.push({k: 'm', id: i, v: k * d * KE.manque[S.stage], d: -d}); }
+      return parts;
+    }
+
     /* ----------------------------------------------------------------- indices */
     const lr = (p, q, e, a, b) => Math.log((1 - e) * (p + a) / (q + b) + e);
     function indiceUnite(c, u, stage) { return lr(P[stage].get(c)[u] || 0, Q[stage][u] || 0, K.eps, .02, .03); }
@@ -140,19 +233,40 @@
       if (f && f.t >= 3 && o.s >= 2) v = v * (o.s === 3 ? 1.35 : 1.15) + (o.s === 3 ? .8 : .25);  // reroll déjà lancé
       return v;
     }
-    const ptsComposant = (c, k) => { const v = K.objet * lr(c.kshare[k] || 0, QK[k] || 0, .3, .004, .004); return v < 0 ? v * .7 : v; };
+    // Spatule et Poêle à frire : elles valent le meilleur emblème qu'elles peuvent donner à la compo
+    const OUTILS = new Set(Object.keys(IT).filter(k => IT[k].kind === 'comp' && Object.keys(EMB).filter(i => IT[i].rec.includes(k)).length >= 4));
+    const memoO = new Map();
+    function placesOutil(c, k, S) {
+      let best = 0; const lots = lotsDe(S), d0 = impact(c, lots);      // en plus des emblèmes déjà en main
+      for (const i in EMB) { const r = IT[i].rec; if (!r.includes(k)) continue; const p = r[0] === k ? r[1] : r[0]; best = Math.min(best, (impact(c, ajoute(lots, i)) - d0) * (S.comp?.[p] && p !== k ? .8 : .3)); }
+      return best;
+    }
+    function ptsOutil(c, k, S) {
+      if (memoO.size > 500) memoO.clear();
+      const cle = [k, Object.keys(S.comp || {}).filter(x => S.comp[x]).sort(), lotsDe(S)].join('|');
+      if (!memoO.has(cle)) memoO.set(cle, BASE.reduce((s, x) => s + placesOutil(x, k, S), 0) / BASE.length);
+      return -K.force[S.stage] * KE.note * (placesOutil(c, k, S) - memoO.get(cle));
+    }
+    const ptsComposant = (c, k, S) => { if (S && OUTILS.has(k)) return ptsOutil(c, k, S); const v = K.objet * lr(c.kshare[k] || 0, QK[k] || 0, .3, .004, .004); return v < 0 ? v * .7 : v; };
     function ptsObjet(c, i) {
       const it = IT[i]; if (!it) return 0;
-      if (it.kind === 'emblem') { const t = it.traits[0]; return c.needItem === i ? 1.9 : c.major.has(t) ? 1.6 : c.core.has(t) ? .6 : c.allTraits.has(t) ? .1 : -.4; }
       const v = K.fini * lr(c.irate[i] || 0, QI[i] || 0, .3, .03, .04);
       return v < 0 ? v * .7 : v;
     }
-    function ptsAugment(c, a) {
+    const donneEmbleme = {};           // augments qui donnent l'emblème d'un trait précis (Couronne, Diadème…)
+    for (const a in AG) { const x = AG[a]; if (x.traits.length === 1 && EMBDE[x.traits[0]] && x.desc?.some(s => /embl[eè]me/i.test(s[1] || ''))) donneEmbleme[a] = EMBDE[x.traits[0]]; }
+    function ptsAugment(c, a, S) {
       if (c.need === a) return c.cond ? 4 : 2.6;
       const x = AG[a]; if (!x) return 0;
       let v = 0;
       if (c.augs.includes(a)) v += .6;
       const pro = c.augTier.find(y => y[0] === a); if (pro) v += pro[1] === 'S' ? .6 : .35;
+      const e = donneEmbleme[a];
+      if (e) {                         // l'emblème, plus les unités du trait offertes avec
+        if (x.traits.some(t => c.core.has(t))) v += .4;
+        if (!S?.done?.[e]) v -= K.force[S?.stage || 2] * KE.note * impact(c, [[e, 1]]) * (1 - (c.emb?.act?.[e] || 0));
+        return Math.min(v, 3.4);
+      }
       if (x.traits.length) {
         if (x.traits.some(t => c.major.has(t))) v += 1.6;
         else if (x.traits.some(t => c.core.has(t))) v += .6;
@@ -167,7 +281,7 @@
       let n = 0;
       for (const o of S.own) n += [0, 1, 1.5, 3][o.s] || 1;
       for (const k of Object.values(S.comp || {})) n += .25 * k;
-      for (const k of Object.values(S.done || {})) n += .7 * k;
+      for (const [i, k] of Object.entries(S.done || {})) if (!EMB[i]) n += .7 * k;
       n += 2 * (S.augs || []).length;
       return n >= 3 ? 1 : n >= 2 ? .8 + .2 * (n - 2) : .55 + .25 * Math.max(0, n - 1);
     }
@@ -176,13 +290,15 @@
       const st = S.stage, m = note(c, S.rank);
       const parts = [];
       for (const o of S.own) parts.push({k: 'u', id: o.u, s: o.s, v: ptsUnite(c, o, st)});
-      for (const [k, n] of Object.entries(S.comp || {})) if (n) parts.push({k: 'c', id: k, n, v: ptsComposant(c, k) * (n > 1 ? 1 + .6 * (n - 1) : 1)});
-      for (const [i, n] of Object.entries(S.done || {})) if (n) parts.push({k: 'i', id: i, n, v: ptsObjet(c, i)});
-      for (const a of S.augs || []) parts.push({k: 'a', id: a, v: ptsAugment(c, a)});
+      for (const [k, n] of Object.entries(S.comp || {})) if (n) parts.push({k: 'c', id: k, n, v: ptsComposant(c, k, S) * (n > 1 ? 1 + .6 * (n - 1) : 1)});
+      for (const [i, n] of Object.entries(S.done || {})) if (n && !EMB[i]) parts.push({k: 'i', id: i, n, v: ptsObjet(c, i)});
+      for (const a of S.augs || []) parts.push({k: 'a', id: a, v: ptsAugment(c, a, S)});
       const brut = parts.reduce((s, p) => s + p.v, 0);
       const tire = sat(brut, K.sat[st]) * confiance(S);
       const f = K.force[st] * (m.note - .6);
-      return {c, m, force: f, tire, parts, score: f + tire};
+      const pe = ptsEmblemes(c, S, lotsDe(S)), emb = pe.reduce((s, p) => s + p.v, 0);
+      // colle : à quel point ce que tu as mène à cette compo, emblèmes compris
+      return {c, m, force: f, tire, emb, colle: tire + .6 * Math.max(0, pe.reduce((s, p) => s + (p.k === 'e' ? p.v : 0), 0)), parts: [...parts, ...pe], score: f + tire + emb};
     }
     const visible = (c, S) => !c.cond || (c.need && (S.augs || []).includes(c.need)) || (c.needItem && !!(S.done || {})[c.needItem]);
     function classer(S, tout) {
@@ -213,7 +329,7 @@
       return out;
     }
     // où en est-on sur ce plan ? (uniquement d'après ce que tu as)
-    function etat(x) { return x.tire >= 2.6 ? 3 : x.tire >= 1.3 ? 2 : x.tire >= .35 ? 1 : 0; }
+    function etat(x) { return x.colle >= 2.6 ? 3 : x.colle >= 1.3 ? 2 : x.colle >= .35 ? 1 : 0; }
 
     /* ------------------------------------------------------------ plateau à jouer */
     const FW = DB.force.w || {}, FB = DB.force.base || {};
@@ -221,23 +337,24 @@
       const n = {}; for (const u of us) for (const t of U[u].traits) n[t] = (n[t] || 0) + 1;
       return n;
     }
-    function victoires(us) {         // taux de victoire en combat attendu pour ces unités (étoiles moyennes)
+    function victoires(us, lots) {   // taux de victoire en combat attendu pour ces unités (étoiles moyennes)
       const n = traitsDe(us); let v = FB[clamp(us.length, 4, 5)] ?? .55;
       if (us.length < 4) v -= .06 * (4 - us.length);
+      if (lots) for (const [i, k] of lots) { const t = EMB[i], h = us.length - (n[t] || 0); if (h > 0) n[t] = (n[t] || 0) + Math.min(k, h); }
       for (const u of us) v += FW[u] || 0;
       for (const t in n) { const x = T[t]; if (!x || x.unique || x.stars) continue; const p = x.bps.filter(b => n[t] >= b).length; if (p) v += FW[t + '|' + p] || 0; }
       return clamp(v, .2, .9);
     }
     const bonusEtoile = o => (o.s === 3 ? .13 : o.s === 2 ? .055 : 0) + (o.eq ? .03 : 0) + .006 * Math.min(4, U[o.u].cost);
     const TAILLE = {2: [4, 5], 3: [6], 4: [8]};
-    function meilleur(own, taille, plan) {
+    function meilleur(own, taille, plan, lots) {
       const val = o => bonusEtoile(o) + (plan ? plan(o.u) : 0);
       const pool = own.length > 13 ? own.slice().sort((a, b) => val(b) - val(a)).slice(0, 13) : own;
-      if (pool.length <= taille) return pool.length ? {us: pool, v: victoires(pool.map(o => o.u))} : null;
+      if (pool.length <= taille) return pool.length ? {us: pool, v: victoires(pool.map(o => o.u), lots)} : null;
       let best = null; const cur = [];
       (function rec(i) {
         if (cur.length === taille) {
-          const us = cur.map(o => o.u), v = victoires(us), s = v + cur.reduce((a, o) => a + val(o), 0);
+          const us = cur.map(o => o.u), v = victoires(us, lots), s = v + cur.reduce((a, o) => a + val(o), 0);
           if (!best || s > best.s) best = {us: cur.slice(), v, s};
           return;
         }
@@ -251,14 +368,24 @@
       // le modèle de combat n'est fiable qu'aux niveaux 4-5 : dès le stage 3, ce sont les plateaux
       // réellement joués dans tes options qui décident (un peu aussi au stage 2, à valeur égale)
       const pp = {2: .04, 3: .5, 4: .5}[S.stage], plan = u => pp * opts.reduce((s, x) => s + x.w * (P[S.stage].get(x.c)[u] || 0), 0);
-      const [a, b] = TAILLE[S.stage], m = meilleur(S.own, a, plan); if (!m) return null;
+      const lots = lotsDe(S), [a, b] = TAILLE[S.stage], m = meilleur(S.own, a, plan, lots); if (!m) return null;
       const board = m.us.map(o => o.u); let plus = null, v2 = null, autre = null;
-      if (b) { const m2 = meilleur(S.own, b, plan); if (m2 && m2.us.length > m.us.length) { const e = m2.us.find(o => !board.includes(o.u)); if (e && m2.us.filter(o => board.includes(o.u)).length === m.us.length) { plus = e.u; v2 = m2.v; } else { autre = m2.us.map(o => o.u); v2 = m2.v; } } }
+      if (b) { const m2 = meilleur(S.own, b, plan, lots); if (m2 && m2.us.length > m.us.length) { const e = m2.us.find(o => !board.includes(o.u)); if (e && m2.us.filter(o => board.includes(o.u)).length === m.us.length) { plus = e.u; v2 = m2.v; } else { autre = m2.us.map(o => o.u); v2 = m2.v; } } }
       const reste = S.own.filter(o => !board.includes(o.u) && o.u !== plus && !autre?.includes(o.u)).map(o => {
         const pour = opts.filter(x => indiceUnite(x.c, o.u, S.stage) > .3).map(x => x.rang);
         return {u: o.u, s: o.s, pour, garder: pour.length > 0 || o.s >= 2};
       });
-      return {board, plus, autre, v: m.v, v2, garder: reste.filter(x => x.garder), vendre: reste.filter(x => !x.garder)};
+      // où poser ses emblèmes tout de suite, et ce qu'ils activent (ils se récupèrent en vendant l'unité)
+      const tout = [...board, ...(plus ? [plus] : [])], pris = [], emb = lots.map(([i, k]) => {
+        const t = EMB[i], c = opts[0]?.c, n = board.filter(u => lie(u, t)).length, sur = T[t].stars ? porteurs(c, i, board, k, pris).sort((x, y) => (S.own.find(o => o.u === y)?.s || 1) - (S.own.find(o => o.u === x)?.s || 1)) : porteurs(c, i, board, k, pris); pris.push(...sur);
+        const et = us => us.reduce((s, u) => s + (T[t].stars ? S.own.find(o => o.u === u)?.s || 1 : 1), 0), av = et(board.filter(u => lie(u, t))), ap = av + et(sur);
+        const s = Math.max(0, ...EM.paliers[t].map(p => p[0]).filter(x => x > av && x <= ap)), n5 = tout.filter(u => lie(u, t)).length;
+        const s5 = !s && plus && !T[t].stars ? Math.max(0, ...EM.paliers[t].map(p => p[0]).filter(x => x > n5 && x <= n5 + k)) : 0;
+        // toutes tes unités ont déjà le trait : palier atteint dès qu'une autre unité le porte
+        const autre = !sur.length && !T[t].stars ? Math.max(0, ...EM.paliers[t].map(p => p[0]).filter(x => x > av && x <= av + k)) : 0;
+        return {i, t, k, n, sur, s, s5, autre, manque: (z => Math.min(...EM.paliers[t].map(p => p[0]).filter(x => x > z)) - z)(sur.length ? ap : av + k)};
+      });
+      return {board, plus, autre, emb, v: m.v, v2, garder: reste.filter(x => x.garder), vendre: reste.filter(x => !x.garder)};
     }
 
     /* ------------------------------------------------- shop : quoi ramasser */
@@ -272,7 +399,7 @@
     // options que cette unité sert vraiment, à ce stage
     const sert = (u, opts, stage) => opts.filter(y => (P[stage].get(y.c)[u] || 0) >= .12 && (indiceUnite(y.c, u, stage) >= .15 || y.c.F.has(u) && (P[stage].get(y.c)[u] || 0) >= .4)).map(y => y.rang);
     function achats(S, opts, n = 8, sansTempo = false) {
-      const own = new Map(S.own.map(o => [o.u, o])), pl = plateau(S, opts), v0 = pl ? pl.v : 0, out = [];
+      const own = new Map(S.own.map(o => [o.u, o])), lots = lotsDe(S), out = [];
       for (const u of ALLU) {
         const x = U[u]; if (x.cost > COUT_MAX[S.stage] || x.unlock) continue;
         const o = own.get(u); if (o && o.s >= 3) continue;
@@ -286,7 +413,7 @@
           g += v * (.35 + y.w); if (v > .12) pour.push(y.rang);
         }
         let tempo = 0;
-        if (!sansTempo && !o && S.own.length >= 3 && S.stage === 2) { const m = meilleur([...S.own, {u, s: 1}], Math.min(5, S.own.length + 1)); const r = meilleur(S.own, Math.min(5, S.own.length)); if (m && r && m.us.some(z => z.u === u)) tempo = Math.max(0, victoires(m.us.map(z => z.u)) - victoires(r.us.map(z => z.u)) - ((FB[5] || 0) - (FB[4] || 0)) * (m.us.length > r.us.length ? 1 : 0)); }
+        if (!sansTempo && !o && S.own.length >= 3 && S.stage === 2) { const m = meilleur([...S.own, {u, s: 1}], Math.min(5, S.own.length + 1), null, lots); const r = meilleur(S.own, Math.min(5, S.own.length), null, lots); if (m && r && m.us.some(z => z.u === u)) tempo = Math.max(0, victoires(m.us.map(z => z.u), lots) - victoires(r.us.map(z => z.u), lots) - ((FB[5] || 0) - (FB[4] || 0)) * (m.us.length > r.us.length ? 1 : 0)); }
         const s = (g + 2.2 * tempo) * Math.pow(p, .35);
         if (s > .08) out.push({u, s, p, pour, tempo: tempo > .035, double: !!o});
       }
@@ -321,25 +448,25 @@
       for (const u of us) { const s = Object.entries(r).reduce((a, [k, v]) => a + v / z * affRole(k, U[u].role || ''), 0); if (!best || s > best.s) best = {u, s}; }
       return best && best.s >= .3 ? best.u : null;
     }
-    function valeurObjet(i, opts) {
+    function valeurObjet(i, opts, lots = []) {
       let s = 0; const pour = [];
       for (const x of opts) {
-        const v = IT[i].kind === 'emblem' ? Math.max(0, ptsObjet(x.c, i)) : Math.min(1.6, (x.c.irate[i] || 0) * 1.4) + (x.c.goodItems.has(i) ? .5 : 0);
+        const v = EMB[i] ? Math.min(2, 3.2 * Math.max(0, impact(x.c, lots) - impact(x.c, ajoute(lots, i)))) : Math.min(1.6, (x.c.irate[i] || 0) * 1.4) + (x.c.goodItems.has(i) ? .5 : 0);
         s += v * (.25 + x.w); if (v >= .45) pour.push(x.rang);
       }
       const t = {S: .35, A: .2, B: 0, C: -.15}[D.itemTier?.[i]] || 0;
       return {i, s: s + t, pour};
     }
     function objets(S, opts, board) {
-      const n = {...S.comp}, tot = Object.values(n).reduce((a, b) => a + b, 0);
+      const lots = lotsDe(S), n = {...S.comp}, tot = Object.values(n).reduce((a, b) => a + b, 0);
       const peut = i => { const [a, b] = IT[i].rec; return a === b ? (n[a] || 0) >= 2 : (n[a] || 0) >= 1 && (n[b] || 0) >= 1; };
-      const poser = FAB.filter(peut).map(i => valeurObjet(i, opts)).sort((a, b) => b.s - a.s).slice(0, 3).map(x => ({...x, sur: porteur(x.i, board || [])}));
+      const poser = FAB.filter(peut).map(i => valeurObjet(i, opts, lots)).sort((a, b) => b.s - a.s).slice(0, 3).map(x => ({...x, sur: EMB[x.i] ? (board?.length ? porteurs(opts[0]?.c, x.i, board)[0] : null) : porteur(x.i, board || [])}));
       const base = poser[0]?.s || 0;
       const carrousel = COMPOSANTS.map(k => {
         let best = null;
         const m = {...n, [k]: (n[k] || 0) + 1}, ok = i => { const [a, b] = IT[i].rec; return (a === k || b === k) && (a === b ? (m[a] || 0) >= 2 : (m[a] || 0) >= 1 && (m[b] || 0) >= 1); };
-        if (tot) for (const i of FAB) if (ok(i)) { const v = valeurObjet(i, opts); if (!best || v.s > best.s) best = v; }
-        const dem = opts.reduce((s, x) => s + (.25 + x.w) * (x.c.kshare[k] || 0) * 6, 0);
+        if (tot) for (const i of FAB) if (ok(i)) { const v = valeurObjet(i, opts, lots); if (!best || v.s > best.s) best = v; }
+        const dem = opts.reduce((s, x) => s + (.25 + x.w) * (OUTILS.has(k) ? -3.2 * placesOutil(x.c, k, S) : (x.c.kshare[k] || 0) * 6), 0);
         return {k, s: dem + (best ? .6 * best.s : 0), fait: best && best.s > .5 ? best.i : null, pour: opts.filter(x => (x.c.kshare[k] || 0) > (QK[k] || 0) * 1.08).map(x => x.rang)};
       }).sort((a, b) => b.s - a.s).slice(0, 3);
       return {poser, carrousel, base};
@@ -377,13 +504,24 @@
       f.souple = Math.exp(-f.vers.reduce((s, x) => s + x.part / z * Math.log(x.part / z), 0));   // nb de directions réelles
     }
     const idf = u => Math.log(1 / ((of[u] || 0) + .03));
-    function ouvertures(own) {
-      if (!own.length) return O.map(f => ({f, m: 0, ont: []}));
-      return O.map(f => {
+    // l'emblème sur les plateaux 4, 5 et 6 d'une ouverture : palier gagné, porteur, combats en plus
+    function embOuverture(f, lots) {
+      const niv = {}; let gain = 0;
+      for (const [lv, us] of f.prog || []) {
+        const l = lots.map(([i, k]) => { const t = EMB[i], n = us.filter(u => lie(u, t)).length, m = n + Math.min(k, us.length - n), s = T[t].stars ? 0 : Math.max(0, ...EM.paliers[t].map(p => p[0]).filter(x => x > n && x <= m)); return {i, t, s, sur: porteurs(f.vers[0]?.c, i, us, k)}; }).filter(x => x.s);
+        if (l.length) niv[lv] = l;
+        if (lv < 6) gain = Math.max(gain, victoires(us, lots) - victoires(us));
+      }
+      return {niv, gain};
+    }
+    function ouvertures(own, lots = []) {
+      const cl = l => { if (lots.length) for (const x of l) x.emb = embOuverture(x.f, lots); const v = x => x.m + (x.emb ? Math.min(.4, 4 * Math.max(0, x.emb.gain)) + .05 * Object.keys(x.emb.niv).length : 0); return l.sort((a, b) => v(b) - v(a) || b.f.part - a.f.part); };
+      if (!own.length) return cl(O.map(f => ({f, m: 0, ont: []})));
+      return cl(O.map(f => {
         const p = new Map(f.units), top = f.units.slice(0, 5).reduce((s, [u, q]) => s + q * idf(u), 0);
         const ont = own.filter(o => (p.get(o.u) || 0) >= .1).map(o => o.u);
         return {f, ont, m: Math.min(1, ont.reduce((s, u) => s + p.get(u) * idf(u), 0) / Math.max(.8 * top, .1))};
-      }).sort((a, b) => b.m - a.m || b.f.part - a.f.part);
+      }));
     }
 
     /* ---------------------- preuve : joueurs réels partis d'un plateau comme le tien */
@@ -404,13 +542,26 @@
     const MOMENT = {2: '2-1', 3: '3-2', 4: '4-2'}, TV = {S: 3, A: 2.2, B: 1.2, C: .3};
     function augment(a, S, opts, moment = MOMENT[S.stage]) {
       const t = D.augStage?.[moment]?.[a] || null, pour = []; let s = t ? TV[t] : .9;
-      for (const x of opts) { const v = ptsAugment(x.c, a); s += v * (.3 + x.w); if (v >= .5) pour.push(x.rang); }
+      for (const x of opts) { const v = ptsAugment(x.c, a, S); s += v * (.3 + x.w); if (v >= .5) pour.push(x.rang); }
       const ouvre = C.filter(c => c.cond && c.need === a);
       if (ouvre.length) s += 3 * Math.max(...ouvre.map(c => note(c, S.rank).note));
       return {a, s, t, pour, ouvre};
     }
 
-    return {K, C, BASE, P, Q, note, stats, evaluer, classer, options, etat, visible, memeFamille, plateau, victoires, meilleur, achats, chance,
+    // les compos à qui profite un emblème, les plus fortes une fois l'emblème posé d'abord
+    function profitent(i, S, n = 5) {
+      const lots = lotsDe(S), avec = lots.some(l => l[0] === i) ? lots : ajoute(lots, i), sans = avec.filter(l => l[0] !== i);
+      return C.filter(c => visible(c, S)).map(c => { const d = impact(c, avec) - impact(c, sans); return {c, d, v: note(c, S.rank).note - KE.note * d * (1 - (c.emb?.act?.[i] || 0))}; })
+        .filter(x => x.d <= -.12).sort((a, b) => b.v - a.v).slice(0, n);
+    }
+    // les compos qui tirent parti de plusieurs emblèmes différents à la fois
+    function ensemble(S, n = 5) {
+      const lots = lotsDe(S); if (lots.length < 2) return [];
+      return C.filter(c => visible(c, S)).map(c => ({c, d: impact(c, lots), k: lots.filter(l => impact(c, [l]) <= -.08).length, s: evaluer(c, {...S, own: [], comp: {}, augs: []}).score}))
+        .filter(x => x.k >= 2 && x.d <= -.2).sort((a, b) => b.s - a.s).slice(0, n);
+    }
+
+    return {K, KE, EMB, EM, OUTILS, lotsDe, ajoute, impact, planEmblemes, profitent, ensemble, porteurs, C, BASE, P, Q, note, stats, evaluer, classer, options, etat, visible, memeFamille, plateau, victoires, meilleur, achats, chance,
       deblocages, objets, porteur, pivots, ouvertures, preuve, sert, confiance, augment, indiceUnite, ptsAugment, ROLE_W, COMPOSANTS, MOMENT, COUT_MAX, O,
       _profil(cid, e45) { for (const c of C) if (c.cid === cid) { c.e45 = e45; profil(c); } }};
   };

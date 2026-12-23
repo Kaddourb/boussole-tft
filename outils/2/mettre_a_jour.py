@@ -653,6 +653,14 @@ def main():
               "moy": {str(k): round(v, 3) for k, v in getattr(deb, "_base", {}).items()}}
     log(f"     {len(deb.rows)} plateaux réels, {len(ouv)} ouvertures")
 
+    # ---- emblèmes : leur effet dans chaque compo
+    fabrique = {u for u, x in units.items()          # unités qui créent des emblèmes en combat (Smeech)
+                if "emblème" in "".join(str(s[1]) for s in (x.get("ab") or {}).get("desc") or [] if len(s) > 1).lower()}
+    embl = analyse.Emblemes(details, units, traits, items, fabrique)
+    for c in comps:
+        c["emb"] = embl.pour_compo(c["cid"])
+    log(f"     emblèmes : {sum(len(p) for p in embl.effets.values())} effets mesurés sur des plateaux identiques")
+
     # ---- codes d'équipe (planificateur du jeu)
     connus = {}
     if set_key not in analyse.CODES:       # nouveau set : le fichier du jeu, s'il est déjà publié
@@ -673,7 +681,8 @@ def main():
     }
     out = {"meta": meta, "units": units, "traits": traits, "items": items, "augs": augs, "comps": comps,
            "augStage": {s: {a: t for a, t in d.items() if a in augs} for s, d in aug_stage.items()},
-           "itemTier": {i: t for i, t in item_tiers.items() if i in items}, "openers": ouv, "debuts": debuts}
+           "itemTier": {i: t for i, t in item_tiers.items() if i in items}, "openers": ouv, "debuts": debuts,
+           "emblemes": embl.exporter({u: i for i, u in enumerate(uix)})}
     write_js("data.js", "window.BOUSSOLE = ", out)
     log(f"     {len(comps)} compos écrites dans data/data.js")
 
