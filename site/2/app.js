@@ -165,8 +165,8 @@
   function autourTxt(p) {
     const a = p.autour, n = M.lotsDe(S).reduce((s, l) => s + l[1], 0), ces = n > 1 ? 'ces emblèmes' : 'cet emblème';
     const f = a.x >= 1.25 && a.part >= .03 ? `${pc(a.part)} des joueurs qui ont ${ces} jouent ${court(a.u)} en carry (${pc(a.part0)} d'habitude)` : '';
-    const g = a.a != null && a.a <= a.a0 - .04 ? `place moyenne ${nf(a.a, 2)} au lieu de ${nf(a.a0, 2)}` : '';
-    return `<b>Joue autour de ${esc(court(a.u))}</b>${f || g ? ' : ' + [f, g].filter(Boolean).join(', ') : ''}.`;
+    const g = !a.vise && a.a != null && a.a <= a.a0 - .04 ? `place moyenne ${nf(a.a, 2)} au lieu de ${nf(a.a0, 2)}` : '';
+    return `<b>Joue autour de ${esc(court(a.u))}</b>${f || g ? ' : ' + [f, g].filter(Boolean).join(', ') : ''}.${a.vise ? ` La plupart montent à ${esc(etl(a.vise.s, a.vise.t))}.` : ''}`;
   }
   function embLignes(r) {             // dans une carte d'option : ce que tes emblèmes y font, et celui qui manque
     const p = r.plan, manque = r.parts.filter(q => q.k === 'm' && q.d >= .1);

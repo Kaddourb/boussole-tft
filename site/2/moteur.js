@@ -148,11 +148,12 @@
       note: .9,                        // poids d'une place gagnée ; de 0,7 à 1,1 les conseils se valent sur les résultats réels
       guide: .35,                      // poids du plateau du guide face aux plateaux réels
       main: .51, carry: .39, palier: .36,   // parts du porteur principal, des autres carrys et du palier
-      atteint: .3,                     // poids du palier atteint dans le gain du porteur
+      atteint: .5,                     // poids du palier atteint dans le gain du porteur
       attrait: .8,                     // points quand les joueurs vont vraiment vers ce porteur avec ces emblèmes
       avec: .8, vu: .15, unite: 1,     // plateau : équipiers vus avec l'emblème et le carry, unités souvent jouées, valeur propre
       viable: 1,                       // frein des compos faibles qui ne remontent que grâce aux emblèmes
       lache: .3,                       // coût d'un plateau qui renonce au palier offert par l'emblème
+      inutile: .4,                     // part gardée quand l'emblème n'active rien dans cette compo
       utile: .8,                       // points par emblème qui débloque un palier dans la compo
       manque: {2: 0, 3: .4, 4: .8},    // sans l'emblème dont la compo vit : au stage 2, on peut encore l'avoir
     };
@@ -320,7 +321,8 @@
       const f = (t, n, q) => et(t, n[t] || 0, q[t] || 0), des = d => .15 * Math.max(0, Math.abs(d) - 1);
       const compter = us => { const n = {}, q = {}; for (const u of us) for (const t of U[u].traits) { n[t] = (n[t] || 0) + (T[t].stars ? etVA(u) : 1); q[t] = (q[t] || 0) + (w[u] || 0); } for (const t in kE) { n[t] = n[t] || 0; q[t] = q[t] || 0; } return {n, q}; };
       const val = us => { const {n, q} = compter(us); let v = des(us.reduce((s, u) => s + tk(u), 0) - t0); for (const u of us) v += cout(u); for (const t in n) v += f(t, n, q); return v; };
-      const ok = us => new Set(us).size === N && cher(us) <= max5 && us.every(u => R0.has(u) || U[u].cost <= 5) && [...fixes].every(u => us.includes(u));
+      const loin = us => us.reduce((s, u) => s + !R0.has(u), 0);       // au-delà de 3 changements, ce n'est plus la même compo
+      const ok = us => new Set(us).size === N && loin(us) <= 3 && cher(us) <= max5 && us.every(u => R0.has(u) || U[u].cost <= 5) && [...fixes].every(u => us.includes(u));
       const pool = (VA.pool || []).map(b => b.map(i => DB.uix[i])).filter(b => b.length === N && ok(b) && b.filter(u => R0.has(u)).length >= .5 * N);
       const departs = [...finsDe(c).filter(x => x.us.length === N && ok(x.us)).map(x => x.us), ...pool].map(us => ({us, v: val(us)})).sort((a, b) => a.v - b.v).slice(0, 2);
       departs.unshift({us: ref, v: val(ref)});
@@ -328,7 +330,7 @@
       for (const d of departs) {
         let cur = d;
         for (let tour = 0; tour < 3; tour++) {
-          const {n, q} = compter(cur.us), nt = cur.us.reduce((s, u) => s + tk(u), 0) - t0, n5 = cher(cur.us); let mieux = null;
+          const {n, q} = compter(cur.us), nt = cur.us.reduce((s, u) => s + tk(u), 0) - t0, n5 = cher(cur.us), nl = loin(cur.us); let mieux = null;
           for (const x of cur.us) {
             if (fixes.has(x)) continue;
             // on retire x : seuls ses traits et ceux de l'entrante changent
@@ -336,7 +338,7 @@
             for (const t of tx) { v0 -= f(t, n, q); n[t] -= T[t].stars ? etVA(x) : 1; q[t] -= w[x] || 0; }
             for (const t of tx) { av[t] = f(t, n, q); v0 += av[t]; }
             for (const y of entrants) {
-              if (cur.us.includes(y) || n5 - (U[x].cost === 5) + (U[y].cost === 5) > max5) continue;
+              if (cur.us.includes(y) || n5 - (U[x].cost === 5) + (U[y].cost === 5) > max5 || nl - !R0.has(x) + !R0.has(y) > 3) continue;
               let v = v0 + cout(y) + des(nt - tk(x) + tk(y));
               for (const t of U[y].traits) v += et(t, (n[t] || 0) + (T[t].stars ? etVA(y) : 1), (q[t] || 0) + (w[y] || 0)) - (av[t] ?? f(t, n, q));
               if (v < (mieux ? mieux.v : cur.v - .05)) mieux = {x, y, v};
@@ -368,6 +370,12 @@
       const v = l.length && l.length < 3 ? vus(l) : null;
       const rang = p => p.g - .4 * Math.log(p.x) - (p.u === c.mainU ? .12 : 0);
       const car = carrysDe(c).map(u => { const o = v?.d.get(u), b = CX?.base[DB.uix.indexOf(u)]; return {u, g: gainPorteur(u, l), x: attrait(u, l), part: o && v.n ? Math.min(1, o.n / v.n) : null, part0: b ? b[0] / CX.n : null, a: o ? o.a : null, a0: b ? b[1] / 100 : null}; }).sort((p, q) => rang(p) - rang(q));
+      // palier où vont la plupart des joueurs de ce carry, s'il est au-dessus de celui de ce plateau
+      const a0 = car[0]; if (a0) for (const e of det) {
+        const x = CX?.pal?.[CXI.get(e.i)]?.[DB.uix.indexOf(a0.u)]; if (!x) continue;
+        let n = 0, m = 0, top = 0; for (let k = 0; k < x.length; k += 3) { n += x[k + 1]; if (x[k + 1] > m) { m = x[k + 1]; top = x[k]; } }
+        if (m >= .5 * n && top > Math.max(e.s, seuil(e.t, e.n))) a0.vise = {t: e.t, s: top};
+      }
       const o = {us, L: ref.length, plus: us.filter(u => !c.F.has(u)), moins: ref.filter(u => !us.includes(u)), det, d: impact(c, lots), tl: actifs(tn),
         utiles: det.filter(e => e.s).length, autour: !c.emb?.dons && car[0] && car[0].g <= -.12 ? car[0] : null};
       if (memoQ.size > 4000) memoQ.clear();
@@ -381,7 +389,7 @@
       const k = K.force[S.stage] * KE.note, tenus = new Set(lots.map(l => l[0])), act = c.emb?.act || {}, parts = [];
       if (lots.length) {
         const d = impact(c, lots), seuls = lots.map(l => impact(c, [l])), z = seuls.reduce((a, b) => a + Math.min(b, -.02), 0), sert = utiles(c, lots), at = KE.attrait * attraitCompo(c, lots);
-        lots.forEach(([i, n], j) => { const p = Math.min(seuls[j], -.02) / z; parts.push({k: 'e', id: i, n, sert: sert[j], d: d * p, v: p * (at - k * d) + (sert[j] ? KE.utile : 0) + k * (act[i] || 0) * impact(c, [[i, 1]])}); });
+        lots.forEach(([i, n], j) => { const p = Math.min(seuls[j], -.02) / z; parts.push({k: 'e', id: i, n, sert: sert[j], d: d * p, v: p * (at - k * d) * (sert[j] ? 1 : KE.inutile) + (sert[j] ? KE.utile : 0) + k * (act[i] || 0) * impact(c, [[i, 1]])}); });
       }
       for (const i in act) if (!tenus.has(i) && EMB[i]) { const d = act[i] * structure(c, [[i, 1]]); if (d <= -.03) parts.push({k: 'm', id: i, v: k * d * KE.manque[S.stage], d: -d}); }
       return parts;
