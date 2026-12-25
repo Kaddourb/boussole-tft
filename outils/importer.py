@@ -18,11 +18,11 @@ DEPOT = os.path.dirname(ICI)
 PARENT = os.path.dirname(DEPOT)
 VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2", "3": "Boussole TFT 3"}
 FICHIERS = {"1": ["index.html", "style.css", "app.js"],
-            "2": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js"],
-            "3": ["index.html", "style.css", "app.js", "moteur.js", "regles.js", "code.js", "economie.js", "forge.js", "combat.js",
+            "2": ["index.html", "style.css", "app.js", "objets.js", "moteur.js", "regles.js", "code.js"],
+            "3": ["index.html", "style.css", "app.js", "objets.js", "moteur.js", "regles.js", "code.js", "economie.js", "forge.js", "combat.js",
                   "onglets.js"]}
-SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py"],
-           "3": ["mettre_a_jour.py", "analyse.py", "forger.py", "fabrique.py", "compos.py", "economie.py", "combat.py",
+SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py", "ordre.py"],
+           "3": ["mettre_a_jour.py", "analyse.py", "ordre.py", "forger.py", "fabrique.py", "compos.py", "economie.py", "combat.py",
                  "exporter.py", "regles.js"]}      # economie.py lit les chiffres du jeu dans regles.js
 
 RIOT = ("<p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni approuvé ni sponsorisé par Riot Games, "

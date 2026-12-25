@@ -154,8 +154,9 @@ class Arene:
                 y[k] = r + .5
         return x, y
 
-    def joue(self, E1, E2, graine=0, bruit=.22, detail=False):
-        """E1[i] contre E2[i], pour tout i en même temps. Renvoie la marge : +1 = E1 écrase, -1 = E2 écrase"""
+    def joue(self, E1, E2, graine=0, bruit=.22, detail=False, bloc=0):
+        """E1[i] contre E2[i], pour tout i en même temps. Renvoie la marge : +1 = E1 écrase, -1 = E2 écrase.
+        bloc : le même hasard revient tous les `bloc` combats, pour comparer deux plateaux à chance égale"""
         N, M = len(E1), max(len(e[0]) for e in list(E1) + list(E2))
         S, rng = 2 * M, np.random.default_rng(graine)
         idx = np.zeros((N, S), int)
@@ -169,12 +170,13 @@ class Arene:
                 idx[i, k], st[i, k], O[i, k], th[i, k], la[i, k] = b, s, o, t, True
                 px, py = e[4] if len(e) > 4 else self.place(b)
                 x[i, k], y[i, k] = (px, -py) if c else (px, py)
-        x += rng.normal(0, .25, x.shape)
+        hasard = lambda e: np.tile(rng.normal(0, e, (bloc or N, S)), (N // (bloc or N), 1))
+        x += hasard(.25)
         o = lambda k: O[..., OI[k]]
         si = np.clip(np.floor(st).astype(int) - 1, 0, 2)
         fr = np.clip(st - 1 - si, 0, 1)                                # étoiles moyennes : entre deux niveaux
         inter = lambda T: T[idx, si] * (1 - fr) + T[idx, np.minimum(si + 1, 2)] * fr
-        pui = np.exp(th + rng.normal(0, bruit, th.shape)).astype(np.float32)
+        pui = np.exp(th + hasard(bruit)).astype(np.float32)
         hpm = (self.hp[idx] * 1.8 ** (st - 1) + o("hp")) * (1 + o("hpm")) * pui * (1 + .85 * o("bou"))
         hp = np.where(la, hpm, 0).astype(np.float32)
         ad0 = inter(self.ad)
@@ -365,6 +367,106 @@ class Reglage:
 
 ADV = 32              # adversaires types par niveau
 PENTE = .5            # un combat simulé est plus tranché qu'une vraie série de combats
+
+
+class Essais:
+    """Ce que changent les objets, sur le chemin de chaque compo : un objet seul aux niveaux 4 et 5, puis combien en
+    donner au tank jusqu'au niveau 7. Contre les plateaux les plus joués de chaque niveau, équipés du même nombre d'objets."""
+    NIV = {2: 5, 3: 6, 4: 6, 5: 7}                    # nombre d'objets -> niveau où on les a
+
+    def __init__(self, A, R, rep=3):
+        self.A, self.rep, self.memo = A, rep, {}
+        self.adv = {L: sorted((R.D[i] for i in l), key=lambda d: -d[2])[:20] for L, l in R.adv.items()}
+        J = A.J
+        self.best = [[x for x in J.U[u].get("best") or [] if J.I.get(x, {}).get("kind") == "craft"][:3] for u in J.UL]
+
+    def eto(self, L, b):
+        return [ETO[L][min(4, int(self.A.J.cost[i])) - 1] for i in b]
+
+    def porteur(self, b, tank, voulus=(), sauf=None):
+        """Celui de la compo s'il est là, sinon l'unité la plus chère du bon rôle"""
+        J = self.A.J
+        for u in voulus:
+            if u and J.ui[u] in b:
+                return J.ui[u]
+        l = [i for i in b if i != sauf and bool(J.tank[i]) == tank] or [i for i in b if i != sauf]
+        return max(l, key=lambda i: J.cost[i])
+
+    def rivaux(self, L, nb):
+        if (L, nb) not in self.memo:
+            P = []
+            for _, b, *_ in self.adv[L]:
+                d = self.porteur(b, False)
+                t = self.porteur(b, True, sauf=d)
+                for k in {(nb + 1) // 2, nb // 2}:        # un coup l'objet en plus aux dégâts, un coup au tank
+                    k = min(3, max(k, nb - 3))
+                    P.append(self.A.equipe(b, self.eto(L, b), {d: self.best[d][:k], t: self.best[t][:nb - k]}))
+            self.memo[L, nb] = P
+        return self.memo[L, nb]
+
+    def victoires(self, L, b, objs, nb):
+        P, st = self.rivaux(L, nb), self.eto(L, b)
+        n, E = len(P) * self.rep, [self.A.equipe(b, st, o) for o in objs]
+        out = []
+        for z in range(0, len(E), 8):
+            e = E[z:z + 8]
+            m = self.A.joue([x for x in e for _ in range(n)], (P * self.rep) * len(e), 7, bloc=n)
+            out += list((.5 + .5 * np.tanh(3 * m)).reshape(len(e), n).mean(1))
+        return out
+
+    def __call__(self, jobs):
+        """{compo: seul (porteur, objet) -> combats gagnés en plus ; part nb d'objets -> {(dégâts, tank): combats gagnés} ;
+        tank nombre d'objets à partir duquel le tank en mérite un}"""
+        J, out, W = self.A.J, {}, {}
+        for j in jobs:
+            moi, H, seul, w = j["c"]["prog"]["moi"], j["H"], collections.defaultdict(list), {}
+            qui = {}
+            for L in (4, 5, 6, 7):
+                if str(L) in moi:
+                    b = [J.ui[u] for u in moi[str(L)][0]]
+                    q = {"c": self.porteur(b, False, (H["c"], j["tmp"].get("c")))}
+                    for r in "td":
+                        if r in H:
+                            q[r] = self.porteur(b, r == "t", (H[r], j["tmp"].get(r)), sauf=q["c"])
+                    qui[L] = b, q
+            for L in (4, 5):
+                if L in qui:
+                    b, q = qui[L]
+                    ess = [(r, i) for r, l in j["essais"].items() for i in l]
+                    v = self.victoires(L, b, [{}] + [{q[r]: [i]} for r, i in ess], 1)
+                    for k, x in zip(ess, v[1:]):
+                        seul[k].append(float(x - v[0]))
+            seul = {k: sum(x) / len(x) for k, x in seul.items()}
+            if "t" in H:
+                c, t = j["cles"]["c"], j["cles"]["t"]
+                w[1] = {(1, 0): seul.get(("c", c[0]), 0), (0, 1): seul.get(("t", t[0]), 0)} if seul and c and t else {}
+                for n, L in self.NIV.items():
+                    s = [(a, n - a) for a in range(4) if n - a <= len(t) and a <= len(c) and n - a >= 0]
+                    if L in qui and len(s) > 1:
+                        b, q = qui[L]
+                        w[n] = dict(zip(s, map(float, self.victoires(L, b, [{q["c"]: c[:x], q["t"]: t[:y]} for x, y in s], n))))
+            out[j["c"]["id"]], W[j["c"]["id"]] = {"seul": seul}, w
+        # une compo seule est bruitée : à moitié ce qu'elle dit, à moitié ce que disent toutes les autres
+        obj = collections.defaultdict(list)
+        for x in out.values():
+            for (r, i), v in x["seul"].items():
+                obj[r == "t", i].append(v)
+        for x in out.values():
+            x["seul"] = {(r, i): (v + sum(obj[r == "t", i]) / len(obj[r == "t", i])) / 2 for (r, i), v in x["seul"].items()}
+        ec = lambda w: {s: v - sum(w.values()) / len(w) for s, v in w.items()}
+        for n in range(1, 6):
+            tous = [ec(w[n]) for w in W.values() if w.get(n)]
+            moy = {s: float(np.mean([x[s] for x in tous if s in x])) for x in tous for s in x}
+            for k, w in W.items():
+                if w.get(n):
+                    e, m = ec(w[n]), sum(w[n].values()) / len(w[n])
+                    e = {s: .5 * v + .5 * moy[s] for s, v in e.items()}
+                    h, p = max(e, key=e.get), min(e, key=e.get)
+                    if h[1] and "tank" not in out[k]:
+                        out[k]["tank"] = n
+                    if n > 1 and e[h] - e[p] >= .05:
+                        out[k].setdefault("part", {})[n] = {s: m + v for s, v in e.items()}
+        return out
 
 
 def etoiles(A, D, graine=3):

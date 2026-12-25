@@ -7,6 +7,7 @@ résultats, puis on ancre la note sur de vraies parties :
     place attendue = somme sur les niveaux de fin [ part des parties × (vraie place + ce que mon plateau améliore) ]
 """
 import collections
+import itertools
 import math
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,6 +19,11 @@ import fabrique as F
 CONFIANCE = .3        # part gardée de l'amélioration prévue : mesurée sur d'autres parties (Or et Argent)
 
 MIEUX_MAX = -.5       # au-delà (0,15 place une fois dosé), les vraies parties ne confirment plus
+
+# effets d'équipe qui ne se cumulent pas : brûlure, armure en moins, résistance magique en moins
+BRULE, ARMURE, RESMAG = ({"DA_" + i for i in l} for l in (("Morellonomicon", "RedBuff", "SunfireCape"), ("LastWhisper", "Evenshroud"), ("VoidStaff", "IonicSpark")))
+# objets de tank qui ne servent que contre certains adversaires
+SITUATION = {"DA_DragonsClaw", "DA_BrambleVest"}
 
 # essais ratés : le filtre du noyau ne les voit pas tous. Écart moyen mesuré selon le coût du porteur
 RATE = {1: -.1, 2: -.1, 3: -.1, 4: .1, 5: .1, 7: 1}
@@ -48,12 +54,25 @@ def etoiles(demander, f):
 class Objets:
     """Valeur de chaque objet sur chaque porteur, à étoiles égales : régression sur les trios réellement portés"""
     def __init__(self, J, demander, porteurs, etoile, fils=6):
-        self.J, self.demander, self.etoile = J, demander, etoile
+        self.J, self.demander, self.par = J, demander, {}
         with ThreadPoolExecutor(fils) as ex:
-            self.v = {u: x for u, x in zip(porteurs, ex.map(self._un, porteurs)) if x}
+            self.v = {u: x for u, x in zip(porteurs, ex.map(lambda u: self.lire(u, etoile(u)), porteurs)) if x}
 
-    def _un(self, u):
-        s = self.etoile(u)
+    def lire(self, u, s):
+        """Ce qui va à ce porteur, au niveau d'étoiles qu'il a dans la compo. Une unité bon marché restée à 2 étoiles avec une place
+        moyenne désastreuse, c'est une relance ratée : ces parties ne disent pas ce qui lui va, on lit celles où il est monté."""
+        def lu(k):
+            if (u, k) not in self.par:
+                self.par[u, k] = self._un(u, k)
+            return self.par[u, k]
+        x = lu(s)
+        if s < 3 and self.J.U[u]["cost"] <= 3 and (not x or x["moy"] > 5.2):
+            y = lu(3)
+            if y and (not x or y["moy"] < x["moy"] - 1):
+                return y
+        return x
+
+    def _un(self, u, s):
         rows = []
         for r in self.demander("unit_builds", f"&unit_tier_numitems_unique={u}-1_{s}_3"):
             a, _, b = (r.get("unit_builds") or "").partition("&")
@@ -83,8 +102,15 @@ class Objets:
         for l, k, a in rows:
             if all(map(craft, l)):
                 p = mu + 3 * c + sum(val[i][0] for i in l)
-                trios.append(((k * a + 4000 * p) / (k + 4000) - .06 * math.log10(1 + 300 * k / tot) + (.15 if k < .0008 * tot else 0), sorted(l), k, a))
+                rec = [r for i in l for r in self.J.I[i]["rec"]]
+                # un trio que presque personne ne porte doit sa place à la chance ; trois fois le même composant ne tombe
+                # pas dans une vraie partie. Réglé sur d'autres parties (Or et Argent) : gain de 0,32 place au lieu de 0,26
+                note = (k * a + 1500 * p) / (k + 1500) - .12 * math.log10(1 + 300 * k / tot) + (9 if k < .006 * tot else 0)
+                note += .085 * (max(map(rec.count, rec)) > 2) + .054 * (len(set(l)) < 3) + .1 * sum(i in SITUATION for i in l) + .4 * (sum(i in SITUATION for i in l) > 1)
+                note += .1 * sum(nb[ix[i]] < .02 * tot for i in set(l))          # un objet que personne ne lui met
+                trios.append((note, sorted(l), k, a))
         trios.sort(key=lambda t: t[0])
+        trios = [t for t in trios if t[0] < 8] or trios[:3]
         return {"val": val, "trios": trios, "n": int(tot), "moy": float((n * y).sum() / tot)}
 
     def trio(self, u, pris=()):
@@ -93,6 +119,26 @@ class Objets:
         if not x or not x["trios"]:
             return [i for i in self.J.U[u]["best"] if self.J.I.get(i, {}).get("kind") == "craft"][:3]
         return x["trios"][0][1]
+
+    def equipe(self, hold, st=None):
+        """Les trios des porteurs d'une compo, choisis ensemble comme le ferait un joueur : une seule source de brûlure, un seul
+        objet pour chaque résistance, et rien qui aide des dégâts que l'équipe ne fait pas. st : étoiles de chacun dans la compo"""
+        role = lambda u: self.J.U[u]["role"].split()
+        types = {role(u)[-1] for u in hold[:3] if role(u)[0] != "Tank"} or {"hybride"}
+        faux = (ARMURE if types == {"magique"} else set()) | (RESMAG if types == {"physique"} else set())
+        choix = []
+        for u, w in zip(hold, (1, .8, .8, .5)):
+            t = ((self.lire(u, st[u]) if st else self.v.get(u)) or {}).get("trios") or []
+            l = [x for x in t if not faux & set(x[1])] or t
+            choix.append([(w * (x[0] - l[0][0]), x[1]) for x in l[:14]] or [(0, self.trio(u))])
+        def note(l):
+            its = [i for _, t in l for i in t]
+            rec = collections.Counter(r for i in its for r in self.J.I[i]["rec"])
+            return (sum(v for v, _ in l) + sum(.4 * max(0, sum(i in s for i in its) - 1) for s in (BRULE, ARMURE, RESMAG))
+                    + sum(i in faux for i in its) + .04 * sum(max(0, n - 5) for n in rec.values()))
+        l = min(itertools.product(*choix[:3]), key=note)
+        reste = [min(c, key=lambda x: note([*l, x]))[1] for c in choix[3:]]
+        return dict(zip(hold, [t for _, t in l] + reste))
 
     def exporter(self):
         """porteur -> objet -> [effet en centièmes de place, pour mille porteurs]"""

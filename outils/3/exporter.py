@@ -138,10 +138,12 @@ class Export:
         plan["buts"] = [[UL[i], etl(i), round(E[i][1] if etl(i) == 3 else E[i][0] + E[i][1], 2), int(E[i][2])]
                         for i in (c["cibles"] or [i for i in b0 if J.cost[i] >= 4 and i in hold[:3]])]
         its, alt = [], []
+        st = {UL[i]: max(2 if J.cost[i] <= 4 else 1, etl(i)) for i in hold[:4]}
+        kits = self.O.equipe(list(st), st)
         fait = {}
         for i in hold[:4]:
-            x = self.O.v.get(UL[i])
-            fait[i] = self.O.trio(UL[i])
+            x = self.O.lire(UL[i], st[UL[i]])
+            fait[i] = kits[UL[i]]
             if x:
                 its += [[k, round(n / x["n"], 3), round(x["moy"] + v, 2), UL[i]] for k, (v, n) in x["val"].items() if n >= .02 * x["n"]]
                 a = next((t for t in x["trios"][1:] if len(set(t[1]) - set(fait[i])) >= 2), None)
@@ -439,9 +441,9 @@ class Export:
                     cnt[UL[i]] += 1 / 3
             nb = J.compte(UL[i] for i in p[1])
             tr = sorted(((k_, t) for t, k_ in nb.items() if k_ >= 2 and any(k_ >= x for x in J.T[t]["bps"])), reverse=True)
-            fort = sorted((i for i in p[1] if i in p[0]), key=lambda i: -E.V[5][i])       # le nom ne cite que des unités jouées dès le niveau 4
+            fort = sorted(p[1], key=lambda i: (i not in p[0], -E.V[5][i]))                # le nom cite d'abord des unités jouées dès le niveau 4
             noms = [(J.T[t[1]]["name"] + " " if t else "") + " / ".join(J.U[UL[i]]["name"].split(" (")[0] for i in q)
-                    for t in tr[:2] or [None] for f in [sorted(fort, key=lambda i: not (t and t[1] in J.U[UL[i]]["traits"]))]      # d'abord celles qui ont le trait cité
+                    for t in tr[:2] or [None] for f in [sorted(fort, key=lambda i: (i not in p[0], not (t and t[1] in J.U[UL[i]]["traits"])))]      # d'abord celles qui ont le trait cité
                     for q in [f[:2], [f[0], f[2]], f[1:3]]]
             nom = next((z for z in noms if z not in {o["name"] for o in out}), noms[0])
             out.append({"b5": p[1], "prog0": p[0], "part": round(float(v), 3), "win": round(float(np.mean([x[2] for x in prog])), 3), "avg": 0, "n": sum(x[5] for x in prog), "name": nom,

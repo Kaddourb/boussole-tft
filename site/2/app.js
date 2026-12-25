@@ -39,6 +39,7 @@
     return `<span class="${cls}" data-tu="${esc(u)}">${o.st >= 2 ? `<span class="st s${o.st}">${stars(o.st)}</span>` : ''}<img src="${esc(src('u/' + u + '.webp'))}" alt="${esc(o.alt ?? x.name)}" loading="lazy">${o.pour?.length ? `<span class="pp">${nbs(o.pour)}</span>` : ''}${o.lock && x.unlock ? `<span class="lk"${x.unlockLvl ? ` title="Niveau ${esc(x.unlockLvl)} requis"` : ''}>${x.unlockLvl ? `<small>${esc(x.unlockLvl)}</small>` : LOCK}</span>` : ''}</span>`;
   }
   const iimg = (i, cls = '') => `<img class="${cls}" src="${esc(src('i/' + i + '.webp'))}" alt="${esc(iname(i))}" data-ti="${esc(i)}" loading="lazy">`;
+  const ORD = window.OBJETS({D, M, etat: () => S, esc, src, tile, iimg, court, iname});
   document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.classList.add('noimg'); }, true);
 
   /* ---------------------------------------------------------- état */
@@ -132,9 +133,10 @@
   const guide = c => c.slug ? `<a class="lnk" href="https://tftacademy.com/tierlist/comps/${encodeURIComponent(c.slug)}" target="_blank" rel="noopener">Guide TFTAcademy ↗</a>`
     : '<a class="lnk" href="https://www.metatft.com/comps" target="_blank" rel="noopener">MetaTFT ↗</a>';
   function roleLabels(c) {          // « carry 1 », « carry 2 », « tank 1 »… dans l'ordre de priorité des objets
-    const lab = new Map(); let nc = 0, nt = 0;
-    for (const f of [...c.F.values()].sort((a, b) => M.ROLE_W[b.role] - M.ROLE_W[a.role] || b.its.length - a.its.length)) {
-      if (f.role === 'main' || f.role === 'carry') lab.set(f.u, ['carry', 'carry ' + (++nc)]);
+    const lab = new Map(), rg = u => 'ctd'.indexOf(c.ord?.h.find(h => h[0] === u)?.[1] || 'x'), tk = u => (U[u].role || '').startsWith('Tank'); let nc = 0, nt = 0;
+    for (const f of [...c.F.values()].sort((a, b) => (rg(b.u) >= 0) - (rg(a.u) >= 0) || (rg(a.u) >= 0 ? rg(a.u) - rg(b.u) : 0) || M.ROLE_W[b.role] - M.ROLE_W[a.role] || b.its.length - a.its.length)) {
+      if (rg(f.u) >= 0) { const t = rg(f.u) === 1 || rg(f.u) === 2 && tk(f.u); lab.set(f.u, t ? ['tank', 'tank ' + (++nt)] : ['carry', 'carry ' + (++nc)]); }
+      else if (f.role === 'main' || f.role === 'carry') lab.set(f.u, ['carry', 'carry ' + (++nc)]);
       else if (f.role === 'tank') lab.set(f.u, ['tank', 'tank ' + (++nt)]);
     }
     return lab;
@@ -199,7 +201,7 @@
     const pl = M.plateau(S, X.opts), o = M.objets(S, X.opts, pl ? pl.board : []);
     const n = Object.values(S.comp).reduce((a, b) => a + b, 0);
     return `<div class="blk"><h3>Tes objets</h3>
-      ${o.poser.length ? `<div class="obl">${o.poser.map((x, i) => `<span class="ob${i ? '' : ' top'}">${iimg(x.i)}<span><b>${esc(iname(x.i))}</b><small>${!i && X.opts[0] && M.etat(X.opts[0]) >= 2 && !x.pour.includes(1) ? 'pas pour ton option 1 : attends si ton plateau tient' : x.sur ? 'sur ' + esc(court(x.sur)) + ' en attendant' : 'à garder pour le porteur final'}</small></span>${nbs(x.pour)}</span>`).join('')}</div>`
+      ${o.poser.length ? `<div class="obl">${o.poser.map((x, i) => `<span class="ob${i ? '' : ' top'}">${iimg(x.i)}<span><b>${esc(iname(x.i))}</b><small>${!i && X.opts[0] && M.etat(X.opts[0]) >= 2 && !x.pour.includes(1) ? 'pas pour ton option 1 : attends si ton plateau tient' : x.non ? 'à éviter ici : garde plutôt tes composants' : x.sur ? 'sur ' + esc(court(x.sur)) + (x.sur === x.fin ? '' : ` en attendant${x.fin ? ' ' + esc(court(x.fin)) : ''}`) : 'à garder pour ' + (x.fin ? esc(court(x.fin)) : 'le porteur final')}${x.rang ? `, n° ${x.rang} de l'ordre` : ''}</small></span>${nbs(x.pour)}</span>`).join('')}</div>`
         : `<p class="sn">${n ? 'Il te manque un composant pour construire.' : 'Ajoute tes composants : tu verras quoi construire maintenant et sur qui.'}</p>`}
       <div class="sr"><span class="sl">Au carrousel</span>${o.carrousel.map(k => `<span class="tag it">${iimg(k.k, 'mi')}${esc(iname(k.k))}${k.fait ? `<span class="arr">→</span>${iimg(k.fait, 'mi')}` : ''}${nbs(k.pour)}</span>`).join('')}</div></div>`;
   }
@@ -221,7 +223,7 @@
     const pos = o.parts.filter(p => p.v >= .12 && p.k !== 'e').sort((a, b) => b.v - a.v).slice(0, 6), neg = o.parts.filter(p => p.v <= -.3 && !'uem'.includes(p.k) && !M.OUTILS.has(p.id)).slice(0, 2);
     const ach = M.achats(S, [{...o, rang: o.rang, w: 1}], 5, true).filter(x => x.pour.length);
     const deb = M.deblocages(o, S).filter(d => S.stage > 2 || !(d.lvl >= 8)).slice(0, 3), pr = M.preuve(c, S);
-    const main = c.F.get(c.mainU), kk = Object.entries(c.kshare).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
+    const main = c.F.get(c.mainU), kk = c.ord ? ORD.composants(c, 4).map(x => x[0]) : Object.entries(c.kshare).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
     return `<article class="opt o${o.rang}${pin ? ' pin' : ''}" data-id="${esc(c.id)}">
       <div class="oh">${nb(o.rang)}<div class="ot"><span class="tt">${tierB(c)}<strong>${esc(c.title)}</strong></span>
         <span class="ml">${esc([STYLE[c.style] || c.lvlText, c.diff ? 'difficulté ' + DIFF[c.diff] : ''].filter(Boolean).join(' · '))}</span></div>
@@ -229,6 +231,7 @@
       <div class="et e${e}"><span class="eb"><i style="width:${[6, 34, 67, 100][e]}%"></i></span><b>${ETAT[e]}</b>${pin ? '<span class="pn">ta compo</span>' : ''}</div>
       ${ad ? `<p class="emh"><b>Plateau adapté à ${n1 > 1 ? 'tes emblèmes' : 'ton emblème'}</b>${o.plan.d <= -.05 ? `<em title="Gain moyen estimé, par rapport à une compo que ${n1 > 1 ? 'ces emblèmes n\'aident' : 'cet emblème n\'aide'} pas">${gp(o.plan.d)}</em>` : ''}</p>` : ''}
       ${finalHTML(c, ad)}
+      ${ORD.ligne(c)}
       <div class="trs">${traitBadges(c, ad)}</div>
       ${embLignes(o)}
       ${pos.length || neg.length ? `<div class="sr"><span class="sl">Tu as déjà</span>${pos.map(p => `<span class="tag it">${nomPart(p)} <em class="pl2">${plus(p.v)}</em></span>`).join('')}${neg.map(p => `<span class="tag it">${nomPart(p)} <em class="mn">${plus(p.v)}</em></span>`).join('')}</div>` : ''}
@@ -282,7 +285,7 @@
 
   /* ---------------------------------------------------------- onglet « Compos » */
   const tabOf = {};
-  const TABS = [['lv', 'Par niveau'], ['var', 'Variantes'], ['emb', 'Emblèmes'], ['aug', 'Augments']];
+  const TABS = [['lv', 'Par niveau'], ['obj', 'Ordre des objets'], ['var', 'Variantes'], ['emb', 'Emblèmes'], ['aug', 'Augments']];
   function varsHTML(c) {
     if (!c.vars.length && !c.alt.length) return '<p class="sn">Pas de variante assez jouée pour cette compo.</p>';
     const base = new Set(c.F.keys());
@@ -321,7 +324,7 @@
     if (!H.length) return '';
     const lab = roleLabels(c), has = i => S.done[i] || (IT[i]?.rec.length === 2 && (IT[i].rec[0] === IT[i].rec[1] ? S.comp[IT[i].rec[0]] >= 2 : S.comp[IT[i].rec[0]] && S.comp[IT[i].rec[1]]));
     return `<div><h4>Objets des porteurs</h4><div class="kit">${H.map(f => `<div class="kr">${tile(f.u, {have: X.own.has(f.u)})}<div class="its">${f.its.map(i => iimg(i, has(i) ? 'ok' : '')).join('')}</div><span class="rl ${lab.get(f.u)?.[0] || ''}">${esc(lab.get(f.u)?.[1] || 'utilitaire')}</span></div>`).join('')}</div>
-      ${c.carousel.length ? `<p class="sn">Priorité au carrousel</p><div class="its">${c.carousel.map(i => iimg(i)).join('')}</div>` : ''}</div>`;
+      ${c.ord ? `<div class="kio">${ORD.ligne(c, 9, 'À fabriquer dans cet ordre')}<button type="button" class="lk2" data-tab="obj" data-cid="${esc(c.id)}">Pourquoi cet ordre, et que faire sinon</button></div>` : c.carousel.length ? `<p class="sn">Priorité au carrousel</p><div class="its">${c.carousel.map(i => iimg(i)).join('')}</div>` : ''}</div>`;
   }
   function posHTML(c) {
     const by = {}; for (const [u, k] of Object.entries(c.pos)) if (U[u]) by[k] = u;
@@ -382,7 +385,7 @@
     const why = plan ? '' : `<div class="sum"><div class="sr"><span class="sl">Pourquoi ce rang</span><span class="sm">Force <b>${sg(r.force)}</b></span>${p.map(x => `<span class="tag it">${nomPart(x)} <em class="${x.v > 0 ? 'pl2' : 'mn'}">${sg(x.v)}</em></span>`).join('')}<span class="sm">Total <b>${sg(r.score)}</b></span></div></div>`;
     const count = {var: c.vars.length + (c.alt.length ? 1 : 0), emb: embListe(c).bons.length, aug: augList(c).length, pro: c.tips.length + c.pro.length};
     return `<div class="det">${why}<div><div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="tab" data-tab="${k}" data-cid="${esc(c.id)}" aria-selected="${tab === k}">${l}${k in count ? ` <span>${count[k]}</span>` : ''}</button>`).join('')}</div>
-      <div class="tabb" role="tabpanel">${tab === 'var' ? varsHTML(c) : tab === 'emb' ? embTab(c) : tab === 'aug' ? augTab(c) : tab === 'pro' ? proTab(c) : `<div class="lvg">${progHTML(c)}<div class="side">${kitHTML(c)}${posHTML(c)}${statsHTML(c)}</div></div>`}</div></div></div>`;
+      <div class="tabb" role="tabpanel">${tab === 'obj' ? ORD.onglet(c) : tab === 'var' ? varsHTML(c) : tab === 'emb' ? embTab(c) : tab === 'aug' ? augTab(c) : tab === 'pro' ? proTab(c) : `<div class="lvg">${progHTML(c)}<div class="side">${kitHTML(c)}${posHTML(c)}${statsHTML(c)}</div></div>`}</div></div></div>`;
   }
   function rowHTML(r, idx) {
     const c = r.c, s = r.m.s, open = S.open.includes(c.id), note = Math.round(r.m.note * 100), any = hasInput(), fit = Math.max(0, Math.min(100, Math.round(r.colle / 4 * 100)));
@@ -393,7 +396,7 @@
         <span class="mid">
           <span class="tt">${rg ? nb(rg) : ''}${tierB(c)}<strong>${esc(c.title)}</strong>${c.trend > 0 ? '<span class="trend up" title="En hausse selon TFTAcademy">▲</span>' : c.trend < 0 ? '<span class="trend down" title="En baisse selon TFTAcademy">▼</span>' : ''}<span class="trs">${traitBadges(c)}</span>${r.parts.filter(p => p.k === 'e' && p.d <= -.05).map(p => `<span class="emc" title="Ce que ton emblème apporte à cette compo">${iimg(p.id, 'mi')}${gp(p.d)}</span>`).join('')}</span>
           <span class="ml">${esc([any ? ETAT[M.etat(r)].toLowerCase() : '', S.own.length ? `${n} de tes ${S.own.length} unités y mènent` : '', STYLE[c.style] || c.lvlText, c.diff ? 'difficulté ' + DIFF[c.diff] : '', c.cont != null ? `contestée ${pc(c.cont)}` : '', c.cond && c.need ? `augment ${AG[c.need]?.name} obligatoire` : ''].filter(Boolean).join(' · '))}</span>
-          ${finalHTML(c)}
+          <span class="mio">${finalHTML(c)}${ORD.ligne(c)}</span>
         </span>
         <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><span>Place moy.</span><b class="pm">${ap}${nf(s.avg, 2)}</b><span>Top 4</span><b>${nf(s.top4 * 100)} %</b><span>Victoire</span><b>${nf(s.win * 100)} %</b>${s.pick != null ? `<span>Jouée</span><b>${nf(s.pick, 1)} %</b>` : ''}</span>` : ''}${guide(c)}${cop([...c.F.keys()], c.title, 'Copier le code')}</span>
         <span class="chev">${CHEV}</span>
@@ -406,7 +409,7 @@
     const k = {meta: r => -r.m.note, avg: r => r.m.s ? r.m.s.avg : 9, cont: r => r.c.cont ?? 9, tire: r => -r.colle}[S.sort];
     if (k) l = l.slice().sort((a, b) => k(a) - k(b));
     lastList = l;
-    return `<p class="hint legend">Étoiles au-dessus d'un champion : à viser. « carry 1 » reçoit les objets en premier, puis « carry 2 », puis les tanks.</p><div class="list" id="list">${l.map(rowHTML).join('') || '<div class="empty">Aucune compo pour ce filtre.</div>'}</div>`;
+    return `<p class="hint legend">Étoiles au-dessus d'un champion : à viser. À côté du plateau : les objets à fabriquer dans l'ordre, avec la tête de celui qui les porte (« = » : à égalité).</p><div class="list" id="list">${l.map(rowHTML).join('') || '<div class="empty">Aucune compo pour ce filtre.</div>'}</div>`;
   }
 
   /* ---------------------------------------------------------- onglet « Augments » */
@@ -448,6 +451,7 @@
           <li><b>Quand s'engager</b> : au stage 2, joue ton plateau le plus fort. Choisis entre 3-2 et 4-1, quand un augment, un 2★ ou tes objets penchent nettement d'un côté.</li>
           <li><b>Contestation</b> : à deux sur la même unité à 3 PO, il faudrait les 18 exemplaires du jeu pour faire deux 3★.</li></ul></div>
         <div class="blk wide"><h3>Unités à débloquer <span>d'abord celles de tes options</span></h3><div class="ulk">${lock.map(u => `<p>${tile(u.id, {alt: '', have: X.own.has(u.id)})}<span><b>${esc(u.name)}</b>${need.has(u.id) ? ' ' + nbs([...new Set(need.get(u.id))]) : ''}${u.unlockLvl ? ` <em>niv. ${esc(u.unlockLvl)}</em>` : ''}<br>${esc(u.unlock)}</span></p>`).join('')}</div></div>
+        ${ORD.memo()}
         <div class="blk wide"><h3>Table des objets</h3><div class="tbw"><table class="fab"><thead><tr><td></td>${M.COMPOSANTS.map(k => `<th>${iimg(k)}</th>`).join('')}</tr></thead><tbody>${M.COMPOSANTS.map(a => `<tr><th>${iimg(a)}</th>${M.COMPOSANTS.map(b => { const i = fab[[a, b].sort().join('|')]; return `<td>${i ? iimg(i) : ''}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div></div>
       </div>`;
   }
@@ -489,9 +493,9 @@
         ${inC.length ? `<div class="inc">${inC.map(y => `<b>${esc(y.c.title)}</b> (${y.role === 'unit' ? 'plateau' : y.role === 'tank' ? 'tank' : 'carry'})`).join(' · ')}</div>` : ''}
       </div>`;
   }
-  function itemSheet(i) {
-    const x = IT[i]; if (!x) return '';
-    return `<b>${esc(x.name)}</b>${x.rec.length === 2 ? `<div class="rc">${x.rec.map(r => `<img src="${esc(src('i/' + r + '.webp'))}" alt="">`).join(' + ')} ${esc(x.rec.map(iname).join(' + '))}</div>` : ''}${M.EMB[i] ? (l => l.length ? `<div class="rc">Profite à ${esc(l.map(y => y.c.title).join(', '))}</div>` : '')(M.profitent(i, S, 3)) : ''}`;
+  function itemSheet(i, el) {
+    const x = IT[i], oc = el?.dataset.oc; if (!x) return '';
+    return `<b>${esc(x.name)}</b>${x.rec.length === 2 ? `<div class="rc">${x.rec.map(r => `<img src="${esc(src('i/' + r + '.webp'))}" alt="">`).join(' + ')} ${esc(x.rec.map(iname).join(' + '))}</div>` : ''}${M.EMB[i] ? (l => l.length ? `<div class="rc">Profite à ${esc(l.map(y => y.c.title).join(', '))}</div>` : '')(M.profitent(i, S, 3)) : ''}${oc ? ORD.bulle(M.C.find(c => c.id === oc), i, el.dataset.ok) : ''}`;
   }
   function traitSheet(t, n) {
     const x = T[t]; if (!x) return '';
@@ -519,7 +523,7 @@
   function showTip(el) {
     const {tu: u, ti: i, tt: t, ta: a} = el.dataset;
     tip.className = 'tip' + (i ? ' it' : t ? ' trt' : a ? ' agt' : '');
-    tip.innerHTML = u ? sheet(u) : t ? traitSheet(t, +el.dataset.tn || 0) : a ? augSheet(a) : itemSheet(i);
+    tip.innerHTML = u ? sheet(u) : t ? traitSheet(t, +el.dataset.tn || 0) : a ? augSheet(a) : itemSheet(i, el);
     tip.hidden = false; tipFor = el; place(el);
   }
   function hideTip() { clearTimeout(tipT); tip.hidden = true; tipFor = null; }
@@ -624,6 +628,7 @@
       <li><b>Emblèmes</b> : la page cherche la compo viable qui tire le plus de ceux que tu as. Elle regarde les vraies parties jouées avec chaque emblème et chaque paire : vers quel carry vont les joueurs, et s'il finit mieux que d'habitude. Elle refait ensuite le plateau autour de ce carry : palier atteint, unité posée seulement pour son trait remplacée par une plus utile. Une compo faible ne passe pas devant juste parce que l'emblème y entre. Les emblèmes gagnés en récompense (Smeech, 5 Hyperpop) sont mis de côté : on les reçoit quand on gagne déjà, ils fausseraient la mesure.</li>
     </ul>
     <p><b>Les trois options</b> sont trois plans différents : deux compos presque identiques sont regroupées. <b>« Prends si ça passe »</b> classe les unités selon ce qu'elles apportent à tes options, leur effet immédiat sur ton plateau et la chance réelle de les voir, calculée avec les probabilités du shop.</p>
+    <p><b>Ordre des objets</b> : les parties publiées ne montrent que le plateau final, jamais l'ordre de fabrication. La page le déduit de trois mesures chez les joueurs Diamant et plus : l'objet dont presque personne ne se passe sur ce porteur vient d'abord ; le porteur le plus souvent complet avant les autres passe avant ; à égalité, le guide TFTAcademy départage. Les explications (sorts lancés, armure enlevée) sont calculées avec les fiches du jeu.</p>
     <p><b>« Joue ça »</b> estime les combats gagnés à partir des plateaux réels des niveaux 4 et 5. C'est un ordre de grandeur : il ignore les objets, les étoiles et le placement.</p>
     <p><b>Limites</b> : ce sont des moyennes. Elles ne voient ni les autres joueurs de ta partie, ni la rencontre de départ.</p>`;
 

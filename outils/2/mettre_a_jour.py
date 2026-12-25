@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True     # pas de dossier __pycache__ dans l'outil
 import analyse  # noqa: E402
+import ordre  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
@@ -103,10 +104,10 @@ def mt(path):
     return get_json(MT_API + path, origin="https://www.metatft.com")
 
 
-def explorateur(quoi, filtres=""):
+def explorateur(quoi, filtres="", rang="platine"):
     """Explorateur public de MetaTFT : statistiques des parties qui respectent des filtres (objet porté, unité…)"""
     return get_json(f"{MT_API}/tft-explorer-api/{quoi}?formatnoarray=true&compact=true&queue=1100&patch=current"
-                    f"&days={DAYS}&rank={RANKS['platine']}&permit_filter_adjustment=true{filtres}")["data"]
+                    f"&days={DAYS}&rank={RANKS[rang]}&permit_filter_adjustment=true{filtres}")["data"]
 
 
 def donnees_precedentes(set_key):
@@ -702,6 +703,22 @@ def main():
             log(f"     ! plateaux des emblèmes : {e}")
     log(f"     emblèmes : {sum(len(p) for p in embl.effets.values())} effets sur des plateaux identiques, "
         f"{len((choix or {}).get('vus', {}))} emblèmes et paires observés")
+
+    # ---- dans quel ordre fabriquer les objets de chaque compo
+    log("     objets : dans quel ordre les fabriquer (environ 700 lectures, une minute)…")
+    try:
+        O = ordre.Ordre(lk, units, items, explorateur)
+        ordres = O.tous(comps)
+        if O.echecs > len(O.memo) / 4:
+            raise RuntimeError(f"{O.echecs} lectures sur {len(O.memo)} ont échoué")
+    except Exception as e:
+        avant = {c["title"]: c.get("ord") for c in donnees_precedentes(set_key).get("comps", [])}
+        ordres = {c["id"]: avant[c["title"]] for c in comps if avant.get(c["title"])}
+        log(f"     ! ordre des objets : {e} : ordre précédent gardé pour {len(ordres)} compos")
+    for c in comps:
+        if c["id"] in ordres:
+            c["ord"] = ordres[c["id"]]
+    log(f"     ordre des objets : {len(ordres)} compos")
 
     # ---- codes d'équipe (planificateur du jeu)
     connus = {}

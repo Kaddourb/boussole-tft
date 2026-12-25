@@ -22,6 +22,7 @@ import compos
 import economie
 import exporter
 import fabrique
+import ordre
 from fabrique import moy
 
 FILS = 8                 # lectures en parallèle, au plus
@@ -60,7 +61,7 @@ def simulateur(J, lk, details, log):
     R.regle(6)
     fiab = {str(L): round(float(x[0]), 2) for L, x in R.controle().items()}
     log("     simulateur seul, sur des plateaux jamais vus (1 = parfait), du niveau 4 au niveau 7 : " + ", ".join(f"{v:.2f}".replace(".", ",") for v in fiab.values()))
-    return combat.exporter(A, R, fiab), combat.etoiles(A, combat.debuts(J, details, 100))
+    return combat.exporter(A, R, fiab), combat.etoiles(A, combat.debuts(J, details, 100)), combat.Essais(A, R)
 
 
 def etoile_portee(bib, A, J):
@@ -71,6 +72,18 @@ def etoile_portee(bib, A, J):
             e = c["etoiles"].get(i) or bib.etoile(c, i)
             t.setdefault(i, 3 if i in c["cibles"] else 2 if e[0] + e[1] >= (.7 if J.cost[i] == 5 else .5) else 1)
     return lambda u: max(2 if J.U[u]["cost"] <= 4 else 1, t.get(J.ui[u]) or max(1, min(3, round(float(A.etoile[8][1][J.ui[u]])))))
+
+
+def passeurs(c):
+    """niveau -> qui porte les objets du premier carry, tel que l'ordre des objets le conseille (rien : la tête d'affiche elle-même)"""
+    q, t = next(u for u, r in c["ord"]["h"] if r == "c"), c["ord"]["tmp"].get("c")
+    por = {}
+    for L, (b, *_) in sorted(c["prog"]["moi"].items(), key=lambda x: int(x[0])):
+        if q in b:                                # dit une fois, au niveau où il arrive
+            return {**por, L: q} if por and q != c["main"] else por
+        if t in b:
+            por[L] = t
+    return por
 
 
 def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log):
@@ -112,12 +125,25 @@ def forger(lk, units, traits, items, details, lire, aug_tiers, avant, meta, log)
             valeurs = valeurs or avant.get("valeurs")
             log(f"     ! emblèmes : {e} ; mesures précédentes gardées" if choix else f"     ! emblèmes : {e} ; paliers seuls")
         try:
-            arene, etoiles = sim.result()
+            arene, etoiles, essais = sim.result()
         except Exception as e:
-            arene, etoiles = avant.get("arene"), avant.get("etoiles") or {}
+            arene, etoiles, essais = avant.get("arene"), avant.get("etoiles") or {}, None
             log(f"     ! simulateur : {e}" + (" ; réglage précédent gardé" if arene else ""))
     x = exporter.Export(bib, ob, details, dem, aug_tiers, {k: embl.pour_compo(k).get("port") for k in details}, dons, fab, FILS)
     cs, deb = x.compos(), analyse.Debuts(details, units, traits)
+    log("     objets : dans quel ordre les fabriquer, avec des combats simulés sur chaque chemin…")
+    try:
+        Or = ordre.Ordre(lk, units, items, dem, False, FILS, essais)
+        ordres = Or.tous(cs)
+        if Or.echecs > len(Or.memo) / 4:
+            raise RuntimeError(f"{Or.echecs} lectures ont échoué")
+        for c in cs:
+            if c["id"] in ordres:
+                c["ord"] = ordres[c["id"]]
+                c["por"] = passeurs(c)
+        log(f"     ordre des objets : {len(ordres)} compos, {time.time() - t0:.0f} s")
+    except Exception as e:
+        log(f"     ! ordre des objets : {e}")
     # dernier contrôle, comme un joueur : une compo qui se contredit n'est pas publiée
     fautes = {c["id"]: economie.controler(c, J) for c in cs}
     for c in cs:

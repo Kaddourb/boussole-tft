@@ -619,18 +619,24 @@
     const FAB = Object.keys(IT).filter(i => (IT[i].kind === 'craft' || IT[i].kind === 'emblem') && IT[i].rec.length === 2);
     const ROLES = {};                // rôles des porteurs habituels de chaque objet
     for (const c of C) for (const [i, p, , u] of c.its) if (u && U[u]) { const r = ROLES[i] = ROLES[i] || {}; r[U[u].role] = (r[U[u].role] || 0) + p; }
-    const affRole = (a, b) => { if (a === b) return 1; const [x, y] = a.split(' '), [z, w] = b.split(' '); return (x === z ? .65 : 0) + (y === w ? .3 : 0); };
+    const affRole = (a, b) => { if (a === b) return 1; const [x, y] = a.split(' '), [z, w] = b.split(' '); return (x !== z ? 0 : y === w || x === 'Tank' ? .65 : .2) + (y === w ? .3 : 0); };      // un objet physique n'aide pas un mage
+    // à quel point cet objet va d'habitude à ce genre d'unité, de 0 à 1
+    const convient = (i, u) => { const r = ROLES[i] || {}, z = Object.values(r).reduce((a, b) => a + b, 0) || 1; return Object.entries(r).reduce((a, [k, v]) => a + v / z * affRole(k, U[u].role || ''), 0); };
     function porteur(i, us) {
-      const r = ROLES[i]; if (!r || !us.length) return null;
-      const z = Object.values(r).reduce((a, b) => a + b, 0) || 1; let best = null;
-      for (const u of us) { const s = Object.entries(r).reduce((a, [k, v]) => a + v / z * affRole(k, U[u].role || ''), 0); if (!best || s > best.s) best = {u, s}; }
-      return best && best.s >= .3 ? best.u : null;
+      const l = us.map(u => [convient(i, u), u]).sort((a, b) => b[0] - a[0]);
+      return l.length && l[0][0] >= .3 ? l[0][1] : null;
     }
-    function valeurObjet(i, opts, lots = []) {
+    const OR = window.ORDRE(IT);
+    // le porteur n'est pas encore là : l'unité du plateau qui se sert le mieux de ses objets (jamais un tank pour des dégâts, ni l'inverse)
+    function releve(i, fin, us) {
+      const role = u => U[u].role || '', tank = u => role(u).startsWith('Tank'), l = fin ? us.filter(u => tank(u) === tank(fin)).map(u => [affRole(role(fin), role(u)), u, convient(i, u)]).filter(x => x[0] >= .3 && x[2] >= .2) : [];
+      return l.sort((a, b) => b[0] + b[2] - a[0] - a[2])[0]?.[1] || null;
+    }
+    function valeurObjet(i, opts, lots, S) {
       let s = 0; const pour = [];
       for (const x of opts) {
-        const v = EMB[i] ? Math.min(2, 3.2 * Math.max(0, impact(x.c, lots) - impact(x.c, ajoute(lots, i)))) : Math.min(1.6, (x.c.irate[i] || 0) * 1.4) + (x.c.goodItems.has(i) ? .5 : 0);
-        s += v * (.25 + x.w); if (v >= .45) pour.push(x.rang);
+        const v = x.c.ord && !EMB[i] ? OR.valeur(x.c, i, S) : EMB[i] ? Math.min(2, 3.2 * Math.max(0, impact(x.c, lots) - impact(x.c, ajoute(lots, i)))) : Math.min(1.6, (x.c.irate[i] || 0) * 1.4) + (x.c.goodItems.has(i) ? .5 : 0);
+        s += v * (.25 + x.w); if (v >= (x.c.ord && !EMB[i] ? .7 : .45)) pour.push(x.rang);
       }
       const t = {S: .35, A: .2, B: 0, C: -.15}[D.itemTier?.[i]] || 0;
       return {i, s: s + t, pour};
@@ -638,14 +644,20 @@
     function objets(S, opts, board) {
       const lots = lotsDe(S), n = {...S.comp}, tot = Object.values(n).reduce((a, b) => a + b, 0);
       const peut = i => { const [a, b] = IT[i].rec; return a === b ? (n[a] || 0) >= 2 : (n[a] || 0) >= 1 && (n[b] || 0) >= 1; };
-      const poser = FAB.filter(peut).map(i => valeurObjet(i, opts, lots)).sort((a, b) => b.s - a.s).slice(0, 3).map(x => ({...x, sur: EMB[x.i] ? (board?.length ? porteurs(opts[0]?.c, x.i, board)[0] : null) : porteur(x.i, board || [])}));
+      const poser = FAB.filter(peut).map(i => valeurObjet(i, opts, lots, S)).sort((a, b) => b.s - a.s).slice(0, 3).map(x => {
+        if (EMB[x.i]) return {...x, sur: board?.length ? porteurs(opts[0]?.c, x.i, board)[0] : null};
+        const o = opts.find(y => y.rang === x.pour[0]) || opts[0], q = o?.c.ord ? OR.pose(o.c, x.i, board || [], S) : null;      // l'ordre de la compo dit pour qui
+        return {...x, sur: q?.sur || releve(x.i, q?.fin, board || []) || porteur(x.i, board || []), fin: q?.fin, rang: q?.rang, de: o?.rang, non: !!o?.c.ord && !(o.c.ord.val[x.i]?.[0] > 0)};
+      }).filter((x, _, l) => !x.non || l.every(y => y.non));      // un objet à éviter ne se montre que s'il n'y a rien d'autre
       const base = poser[0]?.s || 0;
+      const manques = new Map(opts.filter(x => x.c.ord).map(x => [x.c, OR.manque(x.c, S)]));
       const carrousel = COMPOSANTS.map(k => {
         let best = null;
         const m = {...n, [k]: (n[k] || 0) + 1}, ok = i => { const [a, b] = IT[i].rec; return (a === k || b === k) && (a === b ? (m[a] || 0) >= 2 : (m[a] || 0) >= 1 && (m[b] || 0) >= 1); };
-        if (tot) for (const i of FAB) if (ok(i)) { const v = valeurObjet(i, opts, lots); if (!best || v.s > best.s) best = v; }
-        const dem = opts.reduce((s, x) => s + (.25 + x.w) * (OUTILS.has(k) ? -3.2 * placesOutil(x.c, k, S) : (x.c.kshare[k] || 0) * 6), 0);
-        return {k, s: dem + (best ? .6 * best.s : 0), fait: best && best.s > .5 ? best.i : null, pour: opts.filter(x => (x.c.kshare[k] || 0) > (QK[k] || 0) * 1.08).map(x => x.rang)};
+        if (tot) for (const i of FAB) if (ok(i)) { const v = valeurObjet(i, opts, lots, S); if (!best || v.s > best.s) best = v; }
+        const part = x => (x.c.ord ? manques.get(x.c)[k] : x.c.kshare[k]) || 0;
+        const dem = opts.reduce((s, x) => s + (.25 + x.w) * (OUTILS.has(k) ? -3.2 * placesOutil(x.c, k, S) : part(x) * 6), 0);
+        return {k, s: dem + (best ? .6 * best.s : 0), fait: best && best.s > .5 ? best.i : null, pour: opts.filter(x => part(x) > (x.c.ord ? .14 : (QK[k] || 0) * 1.08)).map(x => x.rang)};
       }).sort((a, b) => b.s - a.s).slice(0, 3);
       return {poser, carrousel, base};
     }
