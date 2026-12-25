@@ -94,3 +94,4 @@
 .opt .tt{flex-wrap:nowrap}.opt .tt .tier{flex:none}.emx2:not(:has(*)){display:none}.dch .tier{margin-right:6px}
 .pind>.pih{display:grid;gap:9px;margin-bottom:6px;padding:0 14px}.pind>.pih .oh{justify-content:flex-start}.pind .oh .go{margin-left:auto}.pind .mini{margin-top:0}
 .exh{margin:18px 0 -4px;font-size:15px}
+.os .vi{display:block;margin-top:3px}.os .vi strong{color:var(--ink);font-weight:700}

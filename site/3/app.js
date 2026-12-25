@@ -267,7 +267,7 @@
     const deb = M.deblocages(o, S).filter(d => S.stage > 2 || !(d.lvl >= 8)).slice(0, 2);
     return `<article class="opt o${o.rang}${pin ? ' pin' : ''}" data-id="${esc(c.id)}">
       <div class="oh">${nb(o.rang)}<div class="ot"><span class="tt">${tierB(c, o.av)}<strong>${esc(c.title)}</strong></span></div>
-        <div class="os" title="${esc(statTitle(c, s))}"><b>${nf(o.av.y, 2)}</b><span>place attendue</span></div></div>
+        <div class="os" title="${esc(statTitle(c, s))}"><b>${nf(o.av.y, 2)}</b><span>place attendue</span>${s ? `<span class="vi"><strong>${nf(s.win * 100, 0)} %</strong> victoire</span>` : ''}</div></div>
       ${FI.bande(c)}
       <div class="et e${e}"><span class="eb"><i style="width:${[6, 34, 67, 100][e]}%"></i></span><b>${ETAT[e]}</b>${pin ? '<span class="pn">ta compo</span>' : ''}</div>
       ${ad ? `<p class="emh"><b>Plateau adapté à ${!n1 || !o.plan.utiles ? 'tes unités' : n1 > 1 ? 'tes emblèmes' : 'ton emblème'}</b>${n1 && o.plan.d <= -.05 ? `<em title="Gain moyen estimé, par rapport à une compo que ${n1 > 1 ? 'ces emblèmes n\'aident' : 'cet emblème n\'aide'} pas">${gp(o.plan.d)}</em>` : ''}</p>` : ''}
@@ -397,7 +397,7 @@
           ${FI.bande(c)}
           <span class="mio">${finalHTML(c)}${ORD.ligne(c, 5, '')}</span>
         </span>
-        <span class="pl"><span class="ps" title="${esc(statTitle(c, s))}"><b class="pm">${nf(M.place(c, S.rank), 2)}</b><span>place</span>${s ? `<b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span>` : ''}</span>${cop([...c.F.keys()], c.title)}${versAtelier([...c.F.keys()], c.mainU, 'Atelier')}</span>
+        <span class="pl"><span class="ps" title="${esc(statTitle(c, s))}"><b class="pm">${nf(M.place(c, S.rank), 2)}</b><span>place</span>${s ? `<b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span><b>${nf(s.win * 100, 0)} %</b><span>victoire</span>` : ''}</span>${cop([...c.F.keys()], c.title)}${versAtelier([...c.F.keys()], c.mainU, 'Atelier')}</span>
         <span class="chev">${CHEV}</span>
       </div>${open ? detHTML(c, r) : ''}</article>`;
   }
