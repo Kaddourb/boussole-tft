@@ -649,10 +649,6 @@ def main():
         for f in d.get("final_levels") or []:
             flv[str(f["level"])] = [f.get("count") or 0, round(f.get("avg") or 0, 2)]
         c["prog"] = {"boards": boards, "freq": freq, "time": timing, "rolls": rolls, "final": flv}
-        # contestation : part des parties où au moins un autre joueur vise la même compo
-        pl = d.get("players") or {}
-        tot = sum(pl.values())
-        c["cont"] = round(1 - (pl.get("0.0") or pl.get("0") or 0) / tot, 2) if tot > 500 else None
         # tendance : place moyenne des 3 derniers jours contre les jours d'avant (négatif = la compo progresse)
         tr = [t for t in d.get("trends") or [] if (t.get("count") or 0) >= 200]
         if len(tr) >= 5:

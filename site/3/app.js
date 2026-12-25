@@ -211,23 +211,23 @@
 
   /* ---------------------------------------------------------- onglet « Mon cap » */
   // d'abord une estimation, remplacée dès que le vrai calcul de combat est fini : la saisie reste instantanée
-  const couleur = (v, n) => { const d = v - D.debuts.moy[n]; return d > .05 ? 'good' : d < -.05 ? 'bad' : ''; };
-  const gagne = (us, n) => { const v = ON.vite(S, us, n); return `<b class="${couleur(v, n)}" data-gagne="${n}|${esc(us.join())}">${pc(v)}</b>`; };
+  const couleur = v => v > .55 ? 'good' : v < .45 ? 'bad' : '';
+  const gagne = (us, n) => { const v = ON.vite(S, us, n); return `<b class="${couleur(v)}" title="50 % : un plateau moyen au niveau ${n}" data-gagne="${n}|${esc(us.join())}">${pc(v)}</b>`; };
   let minuteur = 0;
   function preciser() {
     clearTimeout(minuteur);
     const l = [...document.querySelectorAll('#view [data-gagne]')]; if (!l.length) return;
     minuteur = setTimeout(function suite() {
       const el = l.shift(); if (!el) return;
-      if (el.isConnected) { const [n, us] = el.dataset.gagne.split('|'), v = ON.exact(S, us.split(','), +n); el.textContent = pc(v); el.className = couleur(v, +n); }
+      if (el.isConnected) { const [n, us] = el.dataset.gagne.split('|'), v = ON.exact(S, us.split(','), +n); el.textContent = pc(v); el.className = couleur(v); }
       if (l.length) minuteur = setTimeout(suite, 0);
     }, 120);
   }
   function plateauHTML() {
     if (!S.own.length) return `<div class="blk"><h3>Joue ça</h3><p class="sn">Entre tes premières unités (même celles du banc) : tu verras le meilleur plateau à poser, ce qui se garde et ce qui se vend.</p></div>`;
-    const pl = M.plateau(S, X.opts), ref = D.debuts.moy, w = pl.niv;
+    const pl = M.plateau(S, X.opts), w = pl.niv;
     const n0 = Math.min(5, pl.board.length), avec5 = pl.plus ? [...pl.board, pl.plus].slice(0, 5) : null;
-    const jauge = (us, n) => `${gagne(us, n)} des combats gagnés <span class="sp">(moyenne ${pc(ref[n])})</span>`;
+    const jauge = (us, n) => `${gagne(us, n)} des combats gagnés`;
     const est = S.stage === 2 && pl.board.length >= 4 ? `<p class="est" title="Vrais taux de victoire, ajustés à tes étoiles par la simulation. Même calcul que l'onglet Combat">≈ ${jauge(pl.board.slice(0, 5), n0)}${avec5 && avec5.length === 5 && n0 === 4 ? `<br>avec ${esc(court(pl.plus))} au niveau 5 : ≈ ${jauge(avec5, 5)}` : ''}</p>`
       : S.stage === 2 ? `<p class="est sp">${4 - pl.board.length} unité${pl.board.length < 3 ? 's' : ''} de plus pour estimer tes combats.</p>` : '';
     const li = (t, xs, f) => xs.length ? `<div class="sr"><span class="sl">${t}</span>${xs.map(f).join('')}</div>` : '';
@@ -405,7 +405,7 @@
   const TIER_OK = {B: ['S', 'A', 'B'], A: ['S', 'A']};
   function viewComps() {
     let l = X.list.filter(r => (!S.style || FI.genre(r.c) === S.style) && (!S.minT || TIER_OK[S.minT].includes(r.c.tier)));
-    const k = {meta: r => -r.m.note, avg: r => M.place(r.c, S.rank), cont: r => r.c.cont ?? 9, tire: r => -r.colle}[S.sort];
+    const k = {meta: r => -r.m.note, avg: r => M.place(r.c, S.rank), cont: r => FI.jpp(r.c) ?? 9, tire: r => -r.colle}[S.sort];
     if (k) l = l.slice().sort((a, b) => k(a) - k(b));
     lastList = l;
     return `<p class="hint legend">Numéros : l'ordre des objets, « = » à égalité. Survole pour le détail.</p><div class="list" id="list">${l.map(rowHTML).join('') || '<div class="empty">Aucune compo pour ce filtre.</div>'}</div>`;
@@ -661,6 +661,8 @@
     <p><b>Place attendue</b> : la vraie moyenne du noyau de la compo, ajustée de ce que mon plateau fait mieux ou moins bien, parties ratées comprises. Elle est juste à 0,1 ou 0,2 place près : entre deux compos S, l'écart ne veut rien dire, et c'est ta main qui décide.</p>
     <p><b>Ta main</b> : chaque unité compte selon ce qu'elle apporte vraiment aux débuts de la compo. Une unité sans rapport ne pénalise presque pas. Une compo qui n'utilise aucune de tes unités passe derrière.</p>
     <p><b>Emblèmes</b> : la page cherche quel porteur en profite le plus, puis refait le plateau autour de lui, trois changements au plus. Si aucune de mes compos ne convient, elle en construit une sur mesure.</p>
+    <p><b>0,44 /partie</b> : le nombre moyen de joueurs par partie qui portent le même carry avec trois objets, d'après toutes les parties Platine et plus. Ce n'est pas un pourcentage : quand deux joueurs y sont dans la même partie, elle compte double. Au-dessus de 0,5, attends-toi à partager tes unités.</p>
+    <p><b>Combats gagnés</b> : 50 % veut dire un plateau moyen à ce niveau. Dans les chiffres bruts, la moyenne est plus haute (64 % au niveau 5), sans doute parce que les manches contre les monstres comptent : la page enlève cet écart.</p>
     <p><b>Combats</b> : la base vient des vrais taux de victoire. Sur des plateaux jamais vus, elle colle aux résultats avec une corrélation de ${[4, 5, 6, 7].filter(l => fb[l]).map(l => `${nf(fb[l], 2)} au niveau ${l}`).join(', ')}. La simulation seule est nettement moins fiable : elle sert à mesurer l'effet des étoiles et des adversaires, jamais à classer les compos ni à choisir les objets.</p>
     <p><b>Limites</b> : ce sont des moyennes. Elles ne voient ni les autres joueurs de ta partie, ni la rencontre de départ. Les places par augment ne sont plus publiques : les conseils d'augments sont un raisonnement, pas une mesure. Une compo « sur mesure » n'a pas été vue telle quelle : sa place est une estimation.</p>`;
 

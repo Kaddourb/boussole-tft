@@ -510,7 +510,7 @@
       const et = etoilesDe(h, b, L, tenus), final = b.map(i => [FO.UL[i], et(i), tenus.has(i) ? its(i) : []]), plan = EC.planDe(final, u, FO.ids([...tenus]), ref?.plan);
       const c = {id: 'x-' + b.slice().sort((a, z) => a - z).join('.') + '-' + h, src: 'mesure', mesure: true, title: titre(u, us), style: plan.style, plan, main: u, y: Math.round(y * 100) / 100,
         tier: rangDe(y), trend: 0, final,
-        early: ref?.early || [], e45: ref?.e45, e67: ref?.e67, pres: Object.fromEntries(us.map(x => [x, .8])), its: ref?.its || [], emb: ref ? {...ref.emb, act: {}} : null, pos: {}, cid: null, cl: null, cont: ref?.cont, ref: ref?.id, vars: [], prog: ref?.prog ? {...ref.prog, moi: null, final: {}} : null, carousel: ref?.carousel || [], alt: [],
+        early: ref?.early || [], e45: ref?.e45, e67: ref?.e67, pres: Object.fromEntries(us.map(x => [x, .8])), its: ref?.its || [], emb: ref ? {...ref.emb, act: {}} : null, pos: {}, cid: null, cl: null, jpp: ref?.jpp ?? null, ref: ref?.id, vars: [], prog: ref?.prog ? {...ref.prog, moi: null, final: {}} : null, carousel: ref?.carousel || [], alt: [],
         ord: OR.adapte(ref, us, FO.ids([...tenus]), C)};
       preparer(c); profil(c); return c;
     }

@@ -185,14 +185,14 @@
   function plateauHTML() {
     if (!S.own.length) return `<div class="blk"><h3>Joue ça</h3><p class="sn">Entre tes premières unités (même celles du banc) : tu verras le meilleur plateau à poser, ce qui se garde et ce qui se vend.</p></div>`;
     const pl = M.plateau(S, X.opts), ref = D.debuts.force.base, w = {2: '4-5', 3: '6', 4: '8'}[S.stage];
-    const jauge = (v, n) => { const m = ref[n], d = v - m; return `<b class="${d > .05 ? 'good' : d < -.05 ? 'bad' : ''}">${pc(v)}</b> des combats gagnés <span class="sp">(moyenne ${pc(m)})</span>`; };
+    const jauge = (v, n) => { const g = FI.duel(v, ref[n]); return `<b class="${g > .55 ? 'good' : g < .45 ? 'bad' : ''}" title="50 % : un plateau moyen au niveau ${n}">${pc(g)}</b> des combats gagnés <span class="sp">avec les étoiles habituelles</span>`; };
     const est = S.stage === 2 && pl.board.length >= 4 ? `<p class="est" title="Estimation tirée des plateaux réellement joués aux niveaux 4 et 5, à étoiles normales">≈ ${jauge(pl.v, 4)}${pl.plus ? `<br>avec ${esc(court(pl.plus))} au niveau 5 : ≈ ${jauge(pl.v2, 5)}` : ''}</p>`
       : S.stage === 2 ? `<p class="est sp">${4 - pl.board.length} unité${pl.board.length < 3 ? 's' : ''} de plus pour estimer tes combats.</p>` : '';
     const li = (t, xs, f) => xs.length ? `<div class="sr"><span class="sl">${t}</span>${xs.map(f).join('')}</div>` : '';
     const tg = x => `<span class="tag">${tile(x.u, {alt: ''})}${esc(court(x.u))}${x.s > 1 ? ' ' + stars(x.s) : ''}${nbs(x.pour)}</span>`;
     return `<div class="blk"><h3>Joue ça <span>niveau ${w}</span></h3>
       <div class="bd big">${pl.board.map(u => `<span class="cu">${tile(u, {st: X.own.get(u)?.s, alt: ''})}<span class="un">${esc(shortName(u))}</span></span>`).join('')}${pl.plus ? `<span class="cu nx"><span class="un">+ niv. 5</span>${tile(pl.plus, {st: X.own.get(pl.plus)?.s, alt: ''})}<span class="un">${esc(shortName(pl.plus))}</span></span>` : ''}</div>
-      ${est}${pl.autre ? `<div class="sr"><span class="sl">Au niveau 5, plutôt</span>${pl.autre.map(u => `<span class="tag">${tile(u, {alt: ''})}${esc(court(u))}</span>`).join('')}<span class="sp">≈ ${pc(pl.v2)}</span></div>` : ''}${li('Garde sur le banc', pl.garder, tg)}${li('Vendable si besoin d\'or', pl.vendre, tg)}</div>`;
+      ${est}${pl.autre ? `<div class="sr"><span class="sl">Au niveau 5, plutôt</span>${pl.autre.map(u => `<span class="tag">${tile(u, {alt: ''})}${esc(court(u))}</span>`).join('')}<span class="sp">≈ ${pc(FI.duel(pl.v2, ref[5]))}</span></div>` : ''}${li('Garde sur le banc', pl.garder, tg)}${li('Vendable si besoin d\'or', pl.vendre, tg)}</div>`;
   }
   function achatsHTML() {
     const a = M.achats(S, X.opts, 10);
@@ -336,7 +336,7 @@
           ${FI.bande(c)}
           <span class="mio">${finalHTML(c)}${ORD.ligne(c, 5, '')}</span>
         </span>
-        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s) + (s.pick != null ? `. Jouée dans ${nf(s.pick, 1)} % des parties` : ''))}"><b class="pm">${ap}${nf(s.avg, 2)}</b><span>place</span><b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span><b>${nf(s.win * 100, 0)} %</b><span>victoire</span></span>` : ''}${cop([...c.F.keys()], c.title, 'Copier')}</span>
+        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><b class="pm">${ap}${nf(s.avg, 2)}</b><span>place</span><b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span><b>${nf(s.win * 100, 0)} %</b><span>victoire</span></span>` : ''}${cop([...c.F.keys()], c.title, 'Copier')}</span>
         <span class="chev">${CHEV}</span>
       </div>${open ? detHTML(c, r) : ''}</article>`;
   }
@@ -344,7 +344,7 @@
   const TIER_OK = {B: ['S', 'A', 'B'], A: ['S', 'A']}, NOTE_MIN = {B: .55, A: .68};
   function viewComps() {
     let l = (S.showx ? M.classer(S, true) : X.list).filter(r => (!S.style || FI.genre(r.c) === S.style) && (!S.minT || (r.c.tier && r.c.tier !== 'X' ? TIER_OK[S.minT].includes(r.c.tier) : r.m.note >= NOTE_MIN[S.minT])));
-    const k = {meta: r => -r.m.note, avg: r => r.m.s ? r.m.s.avg : 9, cont: r => r.c.cont ?? 9, tire: r => -r.colle}[S.sort];
+    const k = {meta: r => -r.m.note, avg: r => r.m.s ? r.m.s.avg : 9, cont: r => FI.jpp(r.c) ?? 9, tire: r => -r.colle}[S.sort];
     if (k) l = l.slice().sort((a, b) => k(a) - k(b));
     lastList = l;
     return `<p class="hint legend">Numéros : l'ordre des objets, « = » à égalité. Survole pour le détail.</p><div class="list" id="list">${l.map(rowHTML).join('') || '<div class="empty">Aucune compo pour ce filtre.</div>'}</div>`;
@@ -573,6 +573,8 @@
     <p><b>Directions d'une ouverture</b> : là où vont les vrais joueurs partis de là, plus tes propres options. S'il manque une porte vers le niveau 8 ou 9, la page ajoute la plus forte qui garde tes unités ou tes objets, marquée « plus rare ».</p>
     <p><b>Les trois options</b> sont trois plans différents : deux compos presque identiques sont regroupées. <b>« Prends si ça passe »</b> classe les unités selon ce qu'elles apportent à tes options, leur effet immédiat sur ton plateau et la chance réelle de les voir, calculée avec les probabilités du shop.</p>
     <p><b>Ordre des objets</b> : les parties publiées ne montrent que le plateau final, jamais l'ordre de fabrication. La page le déduit de trois mesures chez les joueurs Diamant et plus : l'objet dont presque personne ne se passe sur ce porteur vient d'abord ; le porteur le plus souvent complet avant les autres passe avant ; à égalité, le guide TFTAcademy départage. Les explications (sorts lancés, armure enlevée) sont calculées avec les fiches du jeu.</p>
+    <p><b>0,44 /partie</b> : le nombre moyen de joueurs par partie qui finissent sur la compo, au rang choisi. C'est le taux de sélection de MetaTFT. Ce n'est pas un pourcentage : quand deux joueurs y sont dans la même partie, elle compte double. Au-dessus de 0,4, attends-toi à partager tes unités.</p>
+    <p><b>Combats gagnés</b> : 50 % veut dire un plateau moyen à ce niveau. Dans les chiffres bruts, la moyenne est plus haute (64 % au niveau 5), sans doute parce que les manches contre les monstres comptent : la page enlève cet écart.</p>
     <p><b>« Joue ça »</b> estime les combats gagnés à partir des plateaux réels des niveaux 4 et 5. C'est un ordre de grandeur : il ignore les objets, les étoiles et le placement.</p>
     <p><b>Limites</b> : ce sont des moyennes. Elles ne voient ni les autres joueurs de ta partie, ni la rencontre de départ.</p>`;
 

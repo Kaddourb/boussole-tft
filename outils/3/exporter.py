@@ -167,8 +167,6 @@ class Export:
         part_ = lambda L: sum(n for K, (n, _) in c["reel"].items() if K >= L) / zr if c["n"] >= 300 else sum(v for K, v in plan["fin"].items() if int(K) >= L)
         haut = max([L for L in range(L0, 11) if L == L0 or part_(L) >= (.1 if not c["c"] else .14)])
         chemin = {str(L): [[UL[i] for i in c["niv"][L]], self._proches(L, c)] for L in range(4, haut + 1) if L in c["niv"]}
-        # part des joueurs qui portent ce carry : chance qu'au moins un des sept autres le veuille
-        part = A.nh[h] / max(1, sum(n for n, _ in [(sum(p), 0) for p in [self.pop_places()]]))
         o = {"id": c["cle"], "src": "moi", "title": C.titre(J, UL[h], b0, UL[second] if second is not None else None), "style": c["style"], "plan": plan, "tier": tier,
              "trend": 0, "diff": None, "slug": None, "main": UL[h], "final": final, "early": [UL[i] for i in c["niv"][4]],
              "lvl9": [UL[i] for i in l9], "caps": caps, "carousel": [r for r, _ in rec.most_common(4)], "augs": [], "augTypes": [], "tips": [],
@@ -177,17 +175,41 @@ class Export:
              "augTier": self._augments(gr), "pres": {UL[i]: round(v, 2) for i, v in pr.items() if v >= .06},
              "vars": self._variantes(R), "prog": {"moi": chemin, "attente": dispo,
                                                   "final": {str(L): [n, round(a, 2)] for L, (n, a) in c["reel"].items()}},
-             "cont": round(1 - (1 - part) ** 7, 2), "evo": c["evo"], "its": its, "pro": [], "e45": p45, "e67": p67, "emb": self._emblemes(c, hold, etl),
+             "jpp": self.jpp(UL[h]), "evo": c["evo"], "its": its, "pro": [], "e45": p45, "e67": p67, "emb": self._emblemes(c, hold, etl),
              "y": round(c["y"], 2), "vrai": [round(c["vrai"], 2), c["n"]] if c["vrai"] else None, "calc": [round(c["mieux"], 2), round(c["rate"], 2), round(c["modele"], 2)], "noyau": [UL[i] for i in c["noyau"]], "q": UL[q],
              "attend": UL[self.b.relais(h, c["niv"][8])] if h not in c["niv"][8] else None,
              "note": {str(L): round(v, 2) for L, v in c["note"].items()}, "aussi": [UL[i] for i in c["aussi"][:3]],
              "por": {str(L): UL[i] for L, i in c["por"].items() if i != h}}
         return o
 
-    def pop_places(self):
-        if not hasattr(self, "_pop"):
-            self._pop = self.demander("total", "")[0]["placement_count"][:8]
-        return self._pop
+    def parts(self):
+        """Part des joueurs, comptée sur toutes les parties : {unité: qui la joue}, {unité: qui la porte avec trois objets},
+        {(trait, palier): qui s'y arrête}. Les plateaux du modèle ne conviennent pas : ce sont les plus joués, et un plateau
+        y revient une fois par porteur."""
+        if not hasattr(self, "_parts"):
+            u1, u3, tr = (collections.Counter() for _ in range(3))
+            try:
+                tot = sum(self.demander("total", "")[0]["placement_count"][:8])
+                for r in self.demander("units_unique"):
+                    u1[(r.get("units_unique") or "").rpartition("-")[0]] += sum(r["placement_count"][:8]) / tot
+                for r in self.demander("unit_tier_numitems_unique"):
+                    u, _, z = (r.get("unit_tier_numitems_unique") or "").rpartition("-")
+                    if z.startswith("1_") and z.endswith("_3"):
+                        u3[u] += sum(r["placement_count"][:8]) / tot
+                for r in self.demander("traits"):
+                    t, _, k = (r.get("traits") or "").rpartition("_")
+                    b = sorted(set((self.J.T.get(t) or {}).get("bps") or []))
+                    if k.isdigit() and 1 <= int(k) <= len(b):
+                        tr[t, b[int(k) - 1]] += sum(r["placement_count"][:8]) / tot
+            except Exception:
+                u1, u3, tr = {}, {}, {}
+            self._parts = u1, u3, tr
+        return self._parts
+
+    def jpp(self, u):
+        """Combien de joueurs par partie portent cette unité avec trois objets, en moyenne (une moyenne, pas un pourcentage)"""
+        v = self.parts()[1].get(u)
+        return None if v is None else round(8 * v, 3)
 
     def _proches(self, L, c):
         """Ce que donnent mes étapes : combats gagnés (4 à 6) ou place prévue (7 et plus)"""
@@ -487,13 +509,13 @@ class Export:
         s = np.maximum(vu, 1)
         tot = (corps + trait + duo) / s
         ref = (tot * vu).sum() / vu.sum()
-        N = A.nu.sum() / 8.4
+        N, (pu, _, pt) = A.nu.sum() / 8.4, self.parts()
         units = {}
         for i, u in enumerate(UL):
             if vu[i] < 2000:
                 continue
             x = self.O.v.get(u)
-            units[u] = {"v": round(ref - tot[i], 2), "c": round(-corps[i] / vu[i], 2), "t": round(-trait[i] / vu[i], 2), "d": round(-duo[i] / vu[i], 2), "p": round(A.nu[i] / N, 3),
+            units[u] = {"v": round(ref - tot[i], 2), "c": round(-corps[i] / vu[i], 2), "t": round(-trait[i] / vu[i], 2), "d": round(-duo[i] / vu[i], 2), "p": round(pu.get(u) or A.nu[i] / N, 3),
                         "h": round(-objets[i] / vh[i], 2) if vh[i] > 5000 else None, "it": [[a, round(-v, 2), round(m / x["n"], 3)] for a, (v, m) in sorted(x["val"].items(), key=lambda z: z[1][0] * z[1][1] / (z[1][1] + 1500))
                                                                                                   if J.I[a]["kind"] == "craft" and m >= .02 * x["n"]][:6] if x else []}
         hb = [x["h"] for x in units.values() if x["h"] is not None]
@@ -503,7 +525,9 @@ class Export:
         traits = {}
         for (t, q), z in tn.items():
             if z >= 3000:
-                traits.setdefault(J.TL[t], []).append([sorted(set(J.T[J.TL[t]]["bps"]))[min(q, len(set(J.T[J.TL[t]]["bps"]))) - 1], round(-tv[t, q] / z, 2), round(z / N, 4)])
+                b = sorted(set(J.T[J.TL[t]]["bps"]))
+                s = b[min(q, len(b)) - 1]
+                traits.setdefault(J.TL[t], []).append([s, round(-tv[t, q] / z, 2), round(pt.get((J.TL[t], s)) or z / vh.sum(), 4)])
         for l in traits.values():
             l.sort()
         ob = collections.defaultdict(lambda: [0.0, 0, []])

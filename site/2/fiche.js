@@ -80,7 +80,16 @@ window.FICHE = function (o) {
      quand on n'a que 3 ou 4 objets, donc un objet de plus pèse lourd ; un fast 8 ou 9 vit de son or. */
   const types = c => c.augTypes?.length ? c.augTypes : prep(c).rr ? ['ITEMS', 'ECON', 'COMBAT'] : ['ECON', 'ITEMS', 'COMBAT'];
   const puceA = (c, n = 2) => { const l = types(c).filter(t => TYPE[t]); return `<span class="vc au" title="${esc('Augments à préférer, dans l\'ordre : ' + l.map(t => TYPE[t][1]).join(', '))}"><small>Aug.</small>${l.slice(0, n).map((t, i) => `<span class="${i ? '' : 'un1'}">${I[t]}${TYPE[t][0]}</span>`).join('<i>›</i>')}</span>`; };
-  const puceC = c => c.cont == null ? '' : `<span class="vc ct${c.cont >= .3 ? ' c2' : c.cont >= .15 ? ' c1' : ''}" title="Quelqu'un d'autre la joue dans ${pc(c.cont)} des parties">${I.gens}${pc(c.cont)}</span>`;
+  /* Combien de joueurs par partie y vont, en moyenne : ce n'est pas un pourcentage (à deux dessus, la partie compte double).
+     v2 : le taux de sélection de MetaTFT, au rang choisi. v3 : ceux qui portent le même carry, trois objets dessus. */
+  const jpp = c => {
+    if (c.jpp !== undefined) return c.jpp;
+    const B = D.meta.boards || {}, r = [etat().rank, 'platine'].find(k => c.stats?.[k] && B[k]);
+    return c.src === 'moi' || !r ? null : 8 * som(c.stats[r]) / B[r];
+  };
+  const puceC = c => { const v = jpp(c), [haut, moyen] = c.jpp !== undefined ? [.5, .3] : [.4, .2]; return v == null ? '' : `<span class="vc ct${v >= haut ? ' c2' : v >= moyen ? ' c1' : ''}" title="${esc(`${nf(v, 2)} joueur par partie en moyenne ${c.jpp !== undefined ? `porte ${court(c.mainU)} avec trois objets` : 'finit sur cette compo'}${v >= haut ? ' : très demandé' : ''}`)}">${I.gens}${v < .01 ? '< 0,01' : nf(v, 2)}<small>/partie</small></span>`; };
+  // MetaTFT : un plateau moyen gagne plus de la moitié de ses manches (celles contre les monstres comptent sans doute). Ramené ici à 50 % pour un plateau moyen
+  const duel = window.FICHE.duel;
   const verrous = c => [...c.F.values()].filter(f => U[f.u].unlock && !tient(f.u)).sort((a, b) => (M.ROLE_W[b.role] || 0) - (M.ROLE_W[a.role] || 0)).map(f => f.u);
   const puceV = (c, n = 3) => { const l = verrous(c); return l.length ? `<span class="vc vr" title="${esc('À débloquer : ' + l.map(court).join(', '))}">${I.cadenas}${l.slice(0, n).map(u => tile(u, {alt: court(u)})).join('')}</span>` : ''; };
   const puceN = c => c.need && AG[c.need] && !etat().augs.includes(c.need) ? `<span class="vc nd${c.cond ? ' ob' : ''}" data-ta="${esc(c.need)}">${c.cond ? 'Il faut' : 'Top'} <img src="${esc(src('g/' + c.need + '.webp'))}" alt="">${esc(AG[c.need].name)}</span>` : '';
@@ -208,8 +217,10 @@ window.FICHE = function (o) {
   /* ------------------------------------------------------------- variantes */
   /* À chaque niveau : le plateau normal, puis les échanges que font les vrais joueurs, un par ligne */
   function pas(c) {
-    const by = {}; for (const [L, us, n, a] of c.vars || []) (by[L] = by[L] || []).push([us, n, a]);
-    if (c.prog?.boards?.[7] && !by[7]) by[7] = c.prog.boards[7];
+    // autant d'unités que le niveau : une de plus demande une Couronne du tacticien, la place n'est plus comparable
+    const by = {}, met = (L, us, n, a) => { if (us.length === +L) (by[L] = by[L] || []).push([us, n, a]); };
+    for (const [L, us, n, a] of c.vars || []) met(L, us, n, a);
+    if (!by[7]) for (const [us, n, a] of c.prog?.boards?.[7] || []) met(7, us, n, a);
     // trois colonnes au plus : à partir du niveau où la compo est en place
     const N = niveaux(c), t = tempo(c), de = t.rr ? t.L : 8;
     return Object.keys(by).map(Number).filter(L => L >= de).sort((a, b) => a - b).slice(0, 3).map(L => {
@@ -228,9 +239,9 @@ window.FICHE = function (o) {
   const ch = l => `${l.map(u => tile(u, {alt: ''})).join('')}<b>${esc(l.map(court).join(', '))}</b>`;
   function varTab(c) {
     const l = pas(c), own = calc().own, v = voisines(c);
-    return `${l.length ? `<div class="vls">${l.map((x, k) => `<section class="vl n${x.L}"><header><span class="tp n${x.L}">Niv. ${x.L}</span><span class="vp" title="Place moyenne en finissant à ce niveau">place <b>${nf(x.ref, 2)}</b></span></header>
+    return `${l.length ? `<div class="vls">${l.map((x, k) => `<section class="vl n${x.L}"><header><span class="tp n${x.L}">Niv. ${x.L}</span></header>
         <div class="bd">${x.us.map(u => tile(u, {have: own.has(u), st: etoile(c, u, x.L), cls: k && x.entre.includes(u) ? 'new' : ''})).join('')}${cop(x.us, `${c.title}, niveau ${x.L}`)}</div>
-        ${x.l.length ? `<h5>Ou bien</h5>${x.l.map(y => { const d = y.a - x.ref; return `<div class="ve"><span class="vs">${y.s.map(u => tile(u, {alt: court(u)})).join('')}</span><i>${y.s.length ? '→' : '+'}</i><span class="ve2">${ch(y.e)}</span><em class="${d <= -.08 ? 'good' : d >= .08 ? 'bad' : ''}" title="Place moyenne, ${y.n.toLocaleString('fr-FR')} parties">${nf(y.a, 2)}</em></div>`; }).join('')}` : '<p class="sn">Pas d\'échange courant.</p>'}</section>`).join('<i class="vf">›</i>')}</div>` : '<p class="sn">Pas assez de vraies parties proches de ce plateau.</p>'}
+        ${x.l.length ? `<h5>Ou bien</h5>${x.l.map(y => { const d = x.ref - y.a, or = l => som(l.map(u => U[u].cost)), devant = d >= .08 && or(y.e) - or(y.s) >= 2; return `<div class="ve"><span class="vs">${y.s.map(u => tile(u, {alt: court(u)})).join('')}</span><i>${y.s.length ? '→' : '+'}</i><span class="ve2">${ch(y.e)}</span><em class="${devant ? '' : d >= .08 ? 'good' : d <= -.08 ? 'bad' : ''}" title="${esc(`Place moyenne ${nf(y.a, 2)}, contre ${nf(x.ref, 2)} ${x.vu ? 'avec le plateau du haut' : 'en moyenne à ce niveau'} (${y.n.toLocaleString('fr-FR')} parties)${devant ? '. Ceux qui ont pu se la payer étaient souvent déjà devant : l\'échange seul rapporte moins' : ''}`)}">${devant ? 'si tu es devant' : Math.abs(d) < .08 ? 'pareil' : `${d > 0 ? '+' : '−'}${nf(Math.abs(d), 1)} place`}</em></div>`; }).join('')}` : '<p class="sn">Pas d\'échange courant.</p>'}</section>`).join('<i class="vf">›</i>')}</div>` : '<p class="sn">Pas assez de vraies parties proches de ce plateau.</p>'}
       ${c.alt?.length ? `<div class="vx"><h4>Autres objets</h4><div class="vxl">${c.alt.map(([u, its]) => `<span class="tag it">${tile(u, {alt: ''})}${esc(court(u))} ${its.map(i => iimg(i, 'mi')).join('')}</span>`).join('')}</div></div>` : ''}
       ${v.length ? `<div class="vx"><h4>Si ça ne vient pas, bascule vers</h4><div class="vbs">${v.map(y => `<button type="button" class="vbk" data-goto="${esc(y.c.id)}"><span class="vbt">${nom(y.c)}</span>${puceF(y.c)}<span class="gd"><small>Tu gardes</small>${y.u.slice(0, 5).map(u => tile(u, {alt: court(u)})).join('')}${y.i.map(i => iimg(i, 'mi')).join('')}</span></button>`).join('')}</div></div>` : ''}`;
   }
@@ -285,17 +296,19 @@ window.FICHE = function (o) {
     const auto = moi && !(l[1]?.m >= .5) ? moi : l[moi ? 1 : 0], x = l.find(y => y.f.id === S.ouv) || auto, f = x.f, tout = S.ouvTout, n = tout ? l.length : 9;
     const montre = l.slice(0, n); if (!montre.includes(x)) montre.splice(n - 1, 1, x);
     const face = f => f === moi?.f ? S.own.map(y => y.u).sort((a, b) => U[b].cost - U[a].cost).slice(0, 3) : f.prog[0][1].slice().sort((a, b) => (b === f.key) - (a === f.key) || U[b].cost - U[a].cost).slice(0, 3);
-    const moy = D.debuts.moy || {}, cinq = f.prog.find(p => p[0] === 5)?.[1] || f.prog[f.prog.length - 1][1], dirs = directions(f, cinq), souples = objetsSouples(dirs, cinq);
+    const moy = D.debuts.moy || {}, cinq = f.prog.find(p => p[0] === 5)?.[1] || f.prog[f.prog.length - 1][1], dirs = directions(f, cinq), souples = objetsSouples(dirs, cinq), gs = f.prog.filter(p => p[2] != null).map(p => duel(p[2], moy[p[0]])), gg = gs.length ? som(gs) / gs.length : null;
     const par = new Map(); for (const d of dirs) { const L = Math.max(5, tempo(d.c).L), k = L <= 6 ? 6 : L; par.set(k, [...(par.get(k) || []), d]); }
     // une colonne par niveau, de gauche à droite ; s'il reste de la place, les niveaux les plus fournis en prennent deux ou trois
     const cols = [...par].sort((a, b) => a[0] - b[0]).map(([L, ds]) => ({L, ds, w: 1})), W = document.getElementById('view')?.clientWidth || 940, max = clamp(Math.floor((W + 12) / 234), 1, 6);
     for (let n = cols.length; n < max; n++) { const x = cols.slice().sort((a, b) => b.ds.length / b.w - a.ds.length / a.w)[0]; if (x.ds.length <= x.w) break; x.w++; }
     const sinon = c => voisines(c, dirs.map(d => d.c), 1)[0]?.c;
     return `<div class="oc" role="group" aria-label="Ton ouverture">${montre.map(y => `<button type="button" class="ocb" data-ouv="${esc(y.f.id)}" aria-pressed="${y === x}">${h && y.m >= .3 ? `<em>${pc(y.m)}</em>` : ''}<span>${face(y.f).map(u => tile(u, {alt: ''})).join('')}</span><b>${esc(y.f.name)}</b></button>`).join('')}${l.length > 9 ? `<button type="button" class="ocb pl9" data-ouvtout="1">${tout ? 'Réduire' : `+ ${l.length - 9}`}</button>` : ''}</div>
-      <section class="ov"><header><h2>${esc(f.name)}</h2>${h && x === auto && x.m >= .3 ? '<span class="vc si ok">Ton départ' + I.ok + '</span>' : ''}${f.win == null ? '' : `<span class="vc" title="Combats gagnés au début de la partie avec ce départ">${pc(f.win)} de combats gagnés</span>`}${souples.length ? `<span class="ovo"><small>À poser</small>${souples.map(s => `<span class="oi r-${s.r}" data-ti="${esc(s.i)}" title="${esc(`${iname(s.i)} sur ${court(s.u)} : sert ${s.n} direction${s.n > 1 ? 's' : ''} sur ${dirs.length}`)}"><img src="${esc(src('i/' + s.i + '.webp'))}" alt="${esc(iname(s.i))}"><img class="tq" src="${esc(src('u/' + s.u + '.webp'))}" alt="${esc(court(s.u))}"></span>`).join('')}</span>` : ''}</header>
-        <div class="ovp">${f.prog.map(([L, us, win, plus, moins]) => { const e = win - (moy[L] || win); return `<div class="ovn"><div><span class="tp n0">Niv. ${L}</span>${win == null ? '' : `<small class="${e > .04 ? 'good' : e < -.04 ? 'bad' : ''}" title="Combats gagnés avec ce plateau, ${pc(moy[L] || win)} en moyenne à ce niveau">${pc(win)}</small>`}${cop(us, `${f.name}, niveau ${L}`)}</div><div class="pnb">${us.map(u => `<span class="cu${own.has(u) ? ' have' : ''}${plus.includes(u) ? ' nv' : ''}">${tile(u, {have: own.has(u), alt: '', lock: true})}<span class="un" data-tu="${esc(u)}">${esc(shortName(u))}</span></span>`).join('')}</div>${(x.emb?.niv[L] || []).map(e => `<p class="sn emo">${iimg(e.i, 'mi')}<b class="good">${e.s} ${esc(T[e.t].name)}</b> sur ${esc(e.sur.map(court).join(' et '))}</p>`).join('')}</div>`; }).join('<i class="vf">›</i>')}</div></section>
+      <section class="ov"><header><h2>${esc(f.name)}</h2>${h && x === auto && x.m >= .3 ? '<span class="vc si ok">Ton départ' + I.ok + '</span>' : ''}${gg == null ? '' : `<span class="vc" title="Du niveau 4 au niveau 6. 50 % : un départ moyen">${pc(gg)} de combats gagnés</span>`}${souples.length ? `<span class="ovo"><small>À poser</small>${souples.map(s => `<span class="oi r-${s.r}" data-ti="${esc(s.i)}" title="${esc(`${iname(s.i)} sur ${court(s.u)} : sert ${s.n} direction${s.n > 1 ? 's' : ''} sur ${dirs.length}`)}"><img src="${esc(src('i/' + s.i + '.webp'))}" alt="${esc(iname(s.i))}"><img class="tq" src="${esc(src('u/' + s.u + '.webp'))}" alt="${esc(court(s.u))}"></span>`).join('')}</span>` : ''}</header>
+        <div class="ovp">${f.prog.map(([L, us, win, plus, moins]) => { const g = win == null ? null : duel(win, moy[L]), e = (g ?? .5) - .5; return `<div class="ovn"><div><span class="tp n0">Niv. ${L}</span>${win == null ? '' : `<small class="${e > .04 ? 'good' : e < -.04 ? 'bad' : ''}" title="Combats gagnés avec ce plateau. 50 % : un plateau moyen à ce niveau">${pc(g)}</small>`}${cop(us, `${f.name}, niveau ${L}`)}</div><div class="pnb">${us.map(u => `<span class="cu${own.has(u) ? ' have' : ''}${plus.includes(u) ? ' nv' : ''}">${tile(u, {have: own.has(u), alt: '', lock: true})}<span class="un" data-tu="${esc(u)}">${esc(shortName(u))}</span></span>`).join('')}</div>${(x.emb?.niv[L] || []).map(e => `<p class="sn emo">${iimg(e.i, 'mi')}<b class="good">${e.s} ${esc(T[e.t].name)}</b> sur ${esc(e.sur.map(court).join(' et '))}</p>`).join('')}</div>`; }).join('<i class="vf">›</i>')}</div></section>
       <div class="br" style="--c:${Math.min(max, som(cols.map(x => x.w)))}">${cols.map(({L, ds, w}) => `<section class="bc n${L}" style="--w:${w}"><header><span class="tp n${L}">${L === 6 && tempo(ds[0].c).L < 6 ? 'Niv. 5-6' : 'Niv. ' + L}${L < 8 ? I.boucle : I.monte}</span><small>${NOMN(L)}</small></header><div class="bcs">${ds.map(d => carte(d.c, d.garde, sinon(d.c), !d.p && !d.main && x !== moi)).join('')}</div></section>`).join('')}</div>`;
   }
 
-  return {I, prep, tempo, pilule, bande, frise, buts, faisable, cran, pct, puceF, puceA, puceC, puceV, puceN, nom, signe, niveaux, etoile, equipe, combien, planTab, varTab, voisines, ouverture, verrous, types, suite, genre};
+  return {I, prep, tempo, pilule, bande, frise, buts, faisable, cran, pct, puceF, puceA, puceC, puceV, puceN, nom, signe, niveaux, etoile, equipe, combien, planTab, varTab, voisines, ouverture, verrous, types, suite, genre, jpp, duel};
 };
+// combats gagnés v, ramenés à 50 % pour un plateau qui en gagne m
+window.FICHE.duel = (v, m) => { if (v == null || !m) return v; const g = p => { p = Math.max(.02, Math.min(.98, p)); return Math.log(p / (1 - p)); }; return 1 / (1 + Math.exp(g(m) - g(v))); };
