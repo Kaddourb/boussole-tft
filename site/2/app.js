@@ -130,8 +130,9 @@
   const traitBadges = (c, p) => (p ? p.tl : c.tlist).map(x => `<span class="trb s${x.sty}" data-tt="${esc(x.t)}" data-tn="${x.n}"><i><img src="${esc(src('t/' + x.t + '.webp'))}" alt="${esc(T[x.t]?.name || '')}"></i><b>${x.n}</b></span>`).join('');
   const tierB = c => c.tier ? `<span class="tier t${esc(c.tier)}" title="Rang TFTAcademy">${esc(c.tier)}</span>` : '<span class="tier tM" title="Compo sans guide d\'expert">–</span>';
   const cop = (us, nom, texte) => window.CODE ? CODE.bouton(D, us, nom, texte) : '';
-  const guide = c => c.slug ? `<a class="lnk" href="https://tftacademy.com/tierlist/comps/${encodeURIComponent(c.slug)}" target="_blank" rel="noopener">Guide TFTAcademy ↗</a>`
-    : '<a class="lnk" href="https://www.metatft.com/comps" target="_blank" rel="noopener">MetaTFT ↗</a>';
+  // MetaTFT n'a pas de page par compo : « #row_… » descend droit sur la sienne dans la liste (les plus rares n'y figurent pas, on arrive alors en haut)
+  const lien = (url, nom, titre) => `<a class="lnk" href="${url}" target="_blank" rel="noopener" title="${titre}">${nom} ↗</a>`;
+  const liens = c => `<span class="lks">${lien(`https://www.metatft.com/comps${c.cid ? '#row_' + encodeURIComponent(c.cid) : ''}`, 'MetaTFT', 'Ses stats sur MetaTFT')}${c.slug ? lien(`https://tftacademy.com/tierlist/comps/${encodeURIComponent(c.slug)}`, 'TFTAcademy', 'Son guide sur TFTAcademy') : ''}</span>`;
   function roleLabels(c) {          // « carry 1 », « carry 2 », « tank 1 »… dans l'ordre de priorité des objets
     const lab = new Map(), rg = u => 'ctd'.indexOf(c.ord?.h.find(h => h[0] === u)?.[1] || 'x'), tk = u => (U[u].role || '').startsWith('Tank'); let nc = 0, nt = 0;
     for (const f of [...c.F.values()].sort((a, b) => (rg(b.u) >= 0) - (rg(a.u) >= 0) || (rg(a.u) >= 0 ? rg(a.u) - rg(b.u) : 0) || M.ROLE_W[b.role] - M.ROLE_W[a.role] || b.its.length - a.its.length)) {
@@ -235,7 +236,7 @@
       ${embLignes(o)}
       ${FI.suite(c)}
       ${deb.length ? `<div class="dbl">${deb.map(d => `<p>${tile(d.u, {alt: '', lock: true})}<span><b>${esc(court(d.u))}</b> ${esc(d.txt)}${d.aide.length ? ` <span class="gd" title="Ce que tu as déjà pour ça">${d.aide.map(u => tile(u, {alt: court(u), have: true})).join('')}</span>` : ''}</span></p>`).join('')}</div>` : ''}
-      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche</button>${cop(ad ? ad.us : [...c.F.keys()], c.title + (ad ? ' avec tes emblèmes' : ''), 'Copier')}</div>
+      <div class="oa"><button type="button" class="go${pin ? ' on' : ''}" data-pin="${esc(c.id)}">${pin ? 'Ne plus viser' : 'Je vise'}</button><button type="button" class="go sec" data-goto="${esc(c.id)}">Fiche</button>${cop(ad ? ad.us : [...c.F.keys()], c.title + (ad ? ' avec tes emblèmes' : ''), 'Copier')}${liens(c)}</div>
     </article>`;
   }
   function viseHTML(o) {
@@ -323,7 +324,7 @@
   function detHTML(c, r) {
     const tab = tabOf[c.id] || 'plan', count = {emb: embListe(c).bons.length, aug: augList(c).length};
     return `<div class="det"><div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button type="button" role="tab" class="tab" data-tab="${k}" data-cid="${esc(c.id)}" aria-selected="${tab === k}">${l}${k in count ? ` <span>${count[k]}</span>` : ''}</button>`).join('')}</div>
-      <div class="tabb" role="tabpanel">${tab === 'var' ? FI.varTab(c) : tab === 'emb' ? embTab(c) : tab === 'aug' ? augTab(c) : tab === 'det' ? `${rangHTML(r)}${`<div class="lvg"><div>${ORD.pourquoi(c)}${proHTML(c)}</div><div class="side">${statsHTML(c)}<p>${guide(c)}</p></div></div>`}` : FI.planTab(c, posHTML(c))}</div></div>`;
+      <div class="tabb" role="tabpanel">${tab === 'var' ? FI.varTab(c) : tab === 'emb' ? embTab(c) : tab === 'aug' ? augTab(c) : tab === 'det' ? `${rangHTML(r)}${`<div class="lvg"><div>${ORD.pourquoi(c)}${proHTML(c)}</div><div class="side">${statsHTML(c)}${liens(c)}</div></div>`}` : FI.planTab(c, posHTML(c))}</div></div>`;
   }
   function rowHTML(r, idx) {
     const c = r.c, s = r.m.s, open = S.open.includes(c.id), note = Math.round(r.m.note * 100), any = hasInput(), fit = Math.max(0, Math.min(100, Math.round(r.colle / 4 * 100)));
@@ -336,7 +337,7 @@
           ${FI.bande(c)}
           <span class="mio">${finalHTML(c)}${ORD.ligne(c, 5, '')}</span>
         </span>
-        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><b class="pm">${ap}${nf(s.avg, 2)}</b><span>place</span><b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span><b>${nf(s.win * 100, 0)} %</b><span>victoire</span></span>` : ''}${cop([...c.F.keys()], c.title, 'Copier')}</span>
+        <span class="pl">${s ? `<span class="ps" title="${esc(statTitle(c, s))}"><b class="pm">${ap}${nf(s.avg, 2)}</b><span>place</span><b>${nf(s.top4 * 100, 0)} %</b><span>top 4</span><b>${nf(s.win * 100, 0)} %</b><span>victoire</span></span>` : ''}${cop([...c.F.keys()], c.title, 'Copier')}${liens(c)}</span>
         <span class="chev">${CHEV}</span>
       </div>${open ? detHTML(c, r) : ''}</article>`;
   }
