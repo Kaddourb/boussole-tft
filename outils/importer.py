@@ -1,12 +1,12 @@
-"""Recopie les trois Boussoles locales vers site/ en version web.
+"""Recopie les Boussoles 2 et 3 locales vers site/ en version web.
 
 À lancer sur le PC après avoir modifié une Boussole :  python outils/importer.py
 Les dossiers d'origine sont seulement lus. Différences avec la version locale :
 pas de bouton de mise à jour, pas de textes de guides recopiés (un lien suffit),
 pas de référencement par les moteurs de recherche, et un sélecteur de version dans
-l'en-tête (site/versions.css et versions.js). La version 1 du site a en plus
-la copie du code d'équipe, reprise de la version 2. Le calcul de la version 3
-utilise tous les cœurs du robot, et démarre ses processus comme sous Windows.
+l'en-tête (site/versions.css et versions.js). Le calcul de la version 3 utilise
+tous les cœurs du robot, et démarre ses processus comme sous Windows.
+La version 1 a été retirée du site le 25/12/2026 (site/1/ renvoie vers la 3).
 """
 import os
 import re
@@ -17,12 +17,11 @@ import alleger
 ICI = os.path.dirname(os.path.abspath(__file__))
 DEPOT = os.path.dirname(ICI)
 PARENT = os.path.dirname(DEPOT)
-VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2", "3": "Boussole TFT 3"}
-FICHIERS = {"1": ["index.html", "style.css", "app.js"],
-            "2": ["index.html", "style.css", "fiche.css", "app.js", "fiche.js", "objets.js", "moteur.js", "economie.js", "regles.js", "code.js"],
+VERSIONS = {"2": "Boussole TFT 2", "3": "Boussole TFT 3"}
+FICHIERS = {"2": ["index.html", "style.css", "fiche.css", "app.js", "fiche.js", "objets.js", "moteur.js", "economie.js", "regles.js", "code.js"],
             "3": ["index.html", "style.css", "fiche.css", "app.js", "fiche.js", "objets.js", "moteur.js", "regles.js", "code.js", "economie.js", "forge.js", "combat.js",
                   "onglets.js"]}
-SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py", "ordre.py", "economie.py", "regles.js"],
+SCRIPTS = {"2": ["mettre_a_jour.py", "analyse.py", "ordre.py", "economie.py", "regles.js"],
            "3": ["mettre_a_jour.py", "analyse.py", "ordre.py", "forger.py", "fabrique.py", "compos.py", "economie.py", "combat.py",
                  "exporter.py", "regles.js"]}      # economie.py lit les chiffres du jeu dans regles.js
 
@@ -32,19 +31,6 @@ RIOT = ("<p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni app
 CHOIX = {"3": "Ses propres compos, calculées sur de vraies parties",
          "2": "Les compos connues de MetaTFT et TFTAcademy"}
 ERREUR = "Les données n'ont pas pu être chargées. Recharge la page dans un moment."
-
-
-# boutons « copier le code d'équipe » ajoutés à la version 1 : compo, variantes, niveaux
-COPIE_V1 = [
-    ("""<span class="pl">${st}${link}</span>""",
-     """<span class="pl">${st}${link}${CODE.bouton(D, [...c.F.keys()], c.title, 'Copier le code')}</span>"""),
-    ("""cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>""",
-     """cls: base.has(u) ? '' : 'new', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}"""
-     """${CODE.bouton(D, us, `${c.title}, variante niveau ${L}`)}</div>"""),
-    ("""cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}</div>""",
-     """cls: isNew ? 'new' : '', st: c.F.get(u)?.t || 0, alt: uname(u)})).join('')}"""
-     """${x.lv === 'Cap max' ? '' : CODE.bouton(D, x.board.map(b => b[0]), `${c.title}, ${x.lv.toLowerCase()}`)}</div>"""),
-]
 
 
 def lire(p):
@@ -74,28 +60,19 @@ def selecteur(v):
 
 def page(s, v):
     s = remplacer(s, "<title>", '<meta name="robots" content="noindex, nofollow">\n<title>')
-    s = remplacer(s, r'<div class="majw">.*?</div>', selecteur(v) if v in CHOIX else
-                  '<div class="majw"><a class="majb" href="../3/" style="text-decoration:none">Voir la version 3</a></div>', True)
-    if v in CHOIX:
-        s = remplacer(s, rf'<h1>Boussole TFT <b>{v}</b></h1>\s*<p class="sub" id="sub"></p>',
-                      '<div class="ttl">\n      <h1><a href="../" title="Accueil">Boussole TFT</a></h1>\n      <p class="sub" id="sub"></p>\n    </div>', True)
-        s = remplacer(s, '<link rel="stylesheet" href="fiche.css">', '<link rel="stylesheet" href="fiche.css">\n<link rel="stylesheet" href="../versions.css">')
-        s = remplacer(s, '<script src="app.js"></script>', '<script src="app.js"></script>\n<script src="../versions.js"></script>')
+    s = remplacer(s, r'<div class="majw">.*?</div>', selecteur(v), True)
+    s = remplacer(s, rf'<h1>Boussole TFT <b>{v}</b></h1>\s*<p class="sub" id="sub"></p>',
+                  '<div class="ttl">\n      <h1><a href="../" title="Accueil">Boussole TFT</a></h1>\n      <p class="sub" id="sub"></p>\n    </div>', True)
+    s = remplacer(s, '<link rel="stylesheet" href="fiche.css">', '<link rel="stylesheet" href="fiche.css">\n<link rel="stylesheet" href="../versions.css">')
+    s = remplacer(s, '<script src="app.js"></script>', '<script src="app.js"></script>\n<script src="../versions.js"></script>')
     s = remplacer(s, r'(?<=id="err" hidden>)[^<]*', ERREUR, True)
     s = remplacer(s, r"<p>Rien ne lit le jeu.*?</p>",
                   "<p>Rien ne lit le jeu : tu entres tes infos toi-même. Elles restent dans ton navigateur.</p>\n  "
                   + RIOT, True)
-    if v == "1":
-        s = remplacer(s, '<script src="app.js"></script>', '<script src="code.js"></script>\n<script src="app.js"></script>')
     return remplacer(s, '<script src="maj.js"></script>\n', "")
 
 
-def code(s, v):
-    if v == "1":
-        s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
-        for avant, apres in COPIE_V1:
-            s = remplacer(s, avant, apres)
-        return remplacer(s, " : clique sur « Mettre à jour les données » pour récupérer le dernier patch.", ".")
+def code(s):
     return remplacer(s, " jours : pense à mettre à jour.</b>", " jours.</b>")
 
 
@@ -119,7 +96,7 @@ def main():
         src, dst = os.path.join(PARENT, nom), os.path.join(DEPOT, "site", v)
         for f in FICHIERS[v]:
             s = lire(os.path.join(src, f))
-            ecrire(os.path.join(dst, f), page(s, v) if f == "index.html" else code(s, v) if f == "app.js" else s)
+            ecrire(os.path.join(dst, f), page(s, v) if f == "index.html" else code(s) if f == "app.js" else s)
         for f in SCRIPTS[v]:
             s = lire(os.path.join(src, f))
             ecrire(os.path.join(ICI, v, f), collecte(s, v) if f == "mettre_a_jour.py" else calcul(s) if f == "fabrique.py" else s)
@@ -127,8 +104,6 @@ def main():
         shutil.copytree(os.path.join(src, "data"), os.path.join(dst, "data"), dirs_exist_ok=True)
         n = alleger.alleger(os.path.join(dst, "data", "data.js"))
         print(f"version {v} : {n} textes de guides retirés")
-    ecrire(os.path.join(DEPOT, "site", "1", "code.js"), lire(os.path.join(PARENT, VERSIONS["2"], "code.js")))
-    alleger.reporter_codes(*(os.path.join(DEPOT, "site", v, "data", "data.js") for v in ("2", "1")))
 
 
 if __name__ == "__main__":

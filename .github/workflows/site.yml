@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Installer numpy (calculs de la version 3)
-        continue-on-error: true   # sans lui, les versions 1 et 2 se mettent à jour quand même
+        continue-on-error: true   # sans lui, la version 2 se met à jour quand même
         run: python3 -m pip install --quiet --break-system-packages numpy
       - name: Rafraîchir les données
         id: maj

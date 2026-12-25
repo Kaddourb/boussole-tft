@@ -1,4 +1,4 @@
-"""Retouches de data.js pour le site : textes écrits par d'autres retirés (un lien y renvoie), codes d'équipe recopiés."""
+"""Retouches de data.js pour le site : textes écrits par d'autres retirés (un lien y renvoie)."""
 import json
 import os
 
@@ -20,15 +20,6 @@ def alleger(chemin):
         c["tips"], c["pro"] = [], []
     ecrire(chemin, d)
     return n
-
-
-def reporter_codes(depuis, vers):
-    """La version 1 ne calcule pas les codes d'équipe : elle reprend ceux de la version 2."""
-    src, d = charger(depuis)["units"], charger(vers)
-    for u, x in d["units"].items():
-        if src.get(u, {}).get("code"):
-            x["code"] = src[u]["code"]
-    ecrire(vers, d)
 
 
 def ecrire(chemin, d):

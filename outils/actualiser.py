@@ -1,4 +1,4 @@
-"""Rafraîchit les données des trois versions (lancé chaque jour par GitHub).
+"""Rafraîchit les données des deux versions (lancé chaque jour par GitHub).
 
 Chaque version est préparée dans un dossier temporaire : site/ n'est modifié que si
 ses données sont complètes. Une version en panne garde les siennes sans bloquer les autres.
@@ -20,8 +20,8 @@ import alleger
 ICI = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(os.path.dirname(ICI), "site")
 EN_LIGNE = "https://kaddourb.github.io/boussole-tft"
-VERSIONS = ("1", "2", "3")
-DUREE_MAX = {"1": 600, "2": 600, "3": 1800}     # secondes ; la version 3 refait tous ses calculs
+VERSIONS = ("2", "3")
+DUREE_MAX = {"2": 600, "3": 1800}     # secondes ; la version 3 refait tous ses calculs
 
 
 def sortie(**kv):
@@ -75,8 +75,8 @@ def preparer(v, tmp):
     t = os.path.join(tmp, v)
     shutil.copytree(os.path.join(ICI, v), t)
     shutil.copytree(os.path.join(SITE, v, "img"), os.path.join(t, "img"))
-    if v != "1":     # si l'explorateur de MetaTFT ne répond pas, les mesures de la veille servent encore
-        shutil.copytree(os.path.join(SITE, v, "data"), os.path.join(t, "data"))
+    # si l'explorateur de MetaTFT ne répond pas, les mesures de la veille servent encore
+    shutil.copytree(os.path.join(SITE, v, "data"), os.path.join(t, "data"))
     journal = os.path.join(tmp, v + ".log")
     try:
         with open(journal, "w", encoding="utf-8") as f:
@@ -117,9 +117,6 @@ def main():
                 pret[v] = x.result()
             except Exception as e:  # source en panne ou qui a changé : cette version garde ses données
                 print(f"::warning::Version {v} : mise à jour impossible, elle garde ses données : {e}")
-        if "1" in pret:
-            alleger.reporter_codes(os.path.join(pret["2"][0] if "2" in pret else os.path.join(SITE, "2"), "data", "data.js"),
-                                   os.path.join(pret["1"][0], "data", "data.js"))
         for v, (t, _) in pret.items():
             for dossier in ("data", "img"):
                 shutil.copytree(os.path.join(t, dossier), os.path.join(SITE, v, dossier), dirs_exist_ok=True)
