@@ -126,7 +126,7 @@ window.FICHE = function (o) {
     return reserve[L] = [...m.values()];
   }
   // ce qu'on n'a pas encore les moyens d'avoir : [coût, nombre normal, points perdus par unité de trop]
-  const CHER = {4: [[3, 1, 1.2], [4, 0, 4]], 5: [[4, 0, 3], [5, 0, 3]], 6: [[4, 1, 1.5], [5, 0, 3]], 7: [[4, 2, .8], [5, 0, 1.5]]};
+  const CHER = {4: [[3, 1, 1.2], [4, 0, 4]], 5: [[4, 0, 3], [5, 0, 3]], 6: [[4, 1, 3], [5, 0, 4]], 7: [[4, 2, .8], [4, 3, 2], [5, 0, 3]]};
   const trop = (L, us) => som((CHER[L] || []).map(([k, n, p]) => p * Math.max(0, us.filter(u => U[u].cost >= k).length - n)));
   /* Un plateau par niveau. v3 : ceux du calcul. v2 : de vrais plateaux, choisis pour s'enchaîner jusqu'à celui du guide,
      ceux de la compo d'abord ; deux unités changées d'un coup, c'est le maximum raisonnable quand on économise */
@@ -141,7 +141,8 @@ window.FICHE = function (o) {
         const l = [...ici.map(x => [x, 1.2]), ...(L <= 7 ? vrais(L).filter(x => !cle.has(x[0].slice().sort().join())).map(x => [x, 0]) : [])];
         // à défaut : le plateau d'au-dessus sans l'unité la plus chère qui ne porte rien
         if (L < n0) l.push([[ref.slice().sort((p, q) => nez.has(q) - nez.has(p) || U[p].cost - U[q].cost).slice(0, L), 40], -.3]);
-        return l.map(([x, p]) => { const bas = L < n0, k = bas ? manque(x[0], ref) : manque(ref, x[0]), m = L === 7 && !c.rr ? 3 : 2, perdus = ref.filter(u => nez.has(u) && !x[0].includes(u));
+        const pris = L < n0 ? l.filter(([x]) => trop(L, x[0]) < 3) : l;      // trop cher à ce niveau : jamais proposé s'il existe autre chose
+        return (pris.length ? pris : l).map(([x, p]) => { const bas = L < n0, k = bas ? manque(x[0], ref) : manque(ref, x[0]), m = L === 7 && !c.rr ? 3 : 2, perdus = ref.filter(u => nez.has(u) && !x[0].includes(u));
           return [p + .7 * Math.log(x[1] + 1) - 1.1 * k - 2 * Math.max(0, k - m) + .8 * (4.4 - (x[2] || 4.4)) - (bas ? trop(L, x[0]) : 0) - som(perdus.map(u => !bas ? 3 : U[u].cost <= 3 ? L >= 6 ? 2 : .8 : .3)), x[0], k]; }).sort((x, y) => y[0] - x[0])[0]; };
       b[n0] = F;
       for (let L = n0 - 1; L >= 4; L--) {
