@@ -18,10 +18,10 @@ DEPOT = os.path.dirname(ICI)
 PARENT = os.path.dirname(DEPOT)
 VERSIONS = {"1": "Boussole TFT", "2": "Boussole TFT 2", "3": "Boussole TFT 3"}
 FICHIERS = {"1": ["index.html", "style.css", "app.js"],
-            "2": ["index.html", "style.css", "app.js", "objets.js", "moteur.js", "regles.js", "code.js"],
-            "3": ["index.html", "style.css", "app.js", "objets.js", "moteur.js", "regles.js", "code.js", "economie.js", "forge.js", "combat.js",
+            "2": ["index.html", "style.css", "fiche.css", "app.js", "fiche.js", "objets.js", "moteur.js", "economie.js", "regles.js", "code.js"],
+            "3": ["index.html", "style.css", "fiche.css", "app.js", "fiche.js", "objets.js", "moteur.js", "regles.js", "code.js", "economie.js", "forge.js", "combat.js",
                   "onglets.js"]}
-SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py", "ordre.py"],
+SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py", "ordre.py", "economie.py", "regles.js"],
            "3": ["mettre_a_jour.py", "analyse.py", "ordre.py", "forger.py", "fabrique.py", "compos.py", "economie.py", "combat.py",
                  "exporter.py", "regles.js"]}      # economie.py lit les chiffres du jeu dans regles.js
 
@@ -77,9 +77,8 @@ def page(s, v):
 
 
 def code(s, v):
-    if v != "3":
-        s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
     if v == "1":
+        s = remplacer(s, ", ['pro', 'Conseils de pros']", "")
         for avant, apres in COPIE_V1:
             s = remplacer(s, avant, apres)
         return remplacer(s, " : clique sur « Mettre à jour les données » pour récupérer le dernier patch.", ".")

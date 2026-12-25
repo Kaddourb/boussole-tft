@@ -20,11 +20,13 @@ import re
 import sys
 import time
 import urllib.error
+import types
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True     # pas de dossier __pycache__ dans l'outil
 import analyse  # noqa: E402
+import economie  # noqa: E402
 import ordre  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -242,6 +244,39 @@ def parse_desc(text, curve=None, attrs=None):
 
 
 # -------------------------------------------------------------------- données
+
+def plan_compo(eco, c, units, d):
+    """Plan d'une compo, avec le style du guide s'il y en a un, sinon celui que montrent les vraies parties"""
+    cout = lambda u: int(units[u]["cost"])
+    g, style = eco.g.get(c["cid"]), c["style"]
+    if style == "std":
+        style = f"reroll{g['c']}" if g and g["c"] else "fast9" if g and g["haut"] >= .62 else "fast8"
+    fin = [f for f in c["final"] if f[0] in units]
+    porte = {f[0]: len(f[2]) for f in fin}
+    tri = lambda l: sorted(l, key=lambda u: (u != c["main"], -porte[u], -cout(u)))
+    # part des vraies parties qui arrivent aux étoiles visées, quand l'unité est là
+    part, n = {}, int((d.get("overall") or {}).get("count") or 0)
+    for x in d.get("unit_stats") or []:
+        t = {a["tier"]: a.get("pcnt") or 0 for a in x.get("tiers") or []}
+        z = sum(t.values())
+        if z > .5:
+            part[x["unit"]] = {k: sum(v for j, v in t.items() if j >= k) / z for k in (2, 3)}
+    cibles = []
+    if style.startswith("reroll"):
+        for f in fin:                      # 3 étoiles dans le guide, mais presque personne n'y arrive : on ne le promet pas
+            if f[1] >= 3 and f[0] != c["main"] and n > 1000 and c["j"] >= .6 and part.get(f[0], {}).get(3, 1) < .3:
+                f[1] = 2
+        cibles = tri([u for u, t, _ in fin if t >= 3 and cout(u) <= 3 and not eco.avant_carrousel(u)])
+        if not cibles:                     # le guide dit reroll sans marquer les étoiles : les porteurs du coût relancé
+            cibles = tri([u for u, *_ in fin if cout(u) == int(style[-1]) and (porte[u] or u == c["main"])]) or tri([u for u, *_ in fin if cout(u) == int(style[-1])])[:2]
+    plan = eco.plan(style, [(c["cid"], 1)] if c["cid"] else [], cibles, strict=False)
+    quatre, cinq = tri([u for u, *_ in fin if cout(u) == 4])[:3], tri([u for u, *_ in fin if cout(u) == 5])[:3]
+    if not style.startswith("reroll"):
+        plan["ou"] = [[L, n, quatre if L == 8 else cinq or quatre] for L, n, _ in plan["ou"]]
+    but = lambda u, t: [u, t, round(part.get(u, {}).get(t, .5 if t == 3 else .75), 2), n]
+    plan["buts"] = [but(u, 3) for u in cibles] or [but(u, 2) for u in quatre if porte[u] or u == c["main"]] or [but(u, 2) for u in quatre[:1]]
+    return plan
+
 
 def main():
     t0 = time.time()
@@ -704,6 +739,14 @@ def main():
     log(f"     emblèmes : {sum(len(p) for p in embl.effets.values())} effets sur des plateaux identiques, "
         f"{len((choix or {}).get('vus', {}))} emblèmes et paires observés")
 
+    # ---- le plan de chaque compo : quand monter, où relancer, pour qui, et la part des vraies parties qui y arrivent
+    eco = economie.Plans(types.SimpleNamespace(U=units), details)
+    for c in comps:
+        c["plan"] = plan_compo(eco, c, units, details.get(c["cid"]) or {})
+        if c["style"] == "std":
+            c["style"] = c["plan"]["style"]
+    log(f"     plans : {sum(1 for c in comps if c['plan']['buts'])} compos avec leurs chances de réussite")
+
     # ---- dans quel ordre fabriquer les objets de chaque compo
     log("     objets : dans quel ordre les fabriquer (environ 700 lectures, une minute)…")
     try:
@@ -741,7 +784,7 @@ def main():
     out = {"meta": meta, "units": units, "traits": traits, "items": items, "augs": augs, "comps": comps,
            "augStage": {s: {a: t for a, t in d.items() if a in augs} for s, d in aug_stage.items()},
            "itemTier": {i: t for i, t in item_tiers.items() if i in items}, "openers": ouv, "debuts": debuts,
-           "emblemes": embl.exporter(uidx)}
+           "emblemes": embl.exporter(uidx), "plans": eco.exporter()}
     if choix:
         out["choix"] = choix
     if valeurs:

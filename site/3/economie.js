@@ -1,6 +1,6 @@
 'use strict';
-/* Boussole TFT 3 : l'économie du jeu. Tout ce qui dit « relance », « monte de niveau » ou « vise 3 étoiles »
-   passe par ici, pour que chaque conseil soit faisable avec l'or et le shop qu'on a vraiment.
+/* Boussole TFT : l'économie du jeu. Tout ce qui dit « relance », « monte de niveau » ou « vise 3 étoiles »
+   passe par ici (versions 2 et 3), pour que chaque conseil soit faisable avec l'or et le shop qu'on a vraiment.
    Les chances du shop viennent de regles.js, les relances et les moments des vraies parties (economie.py). */
 (function (root) {
   root.ECONOMIE = function (D, R) {

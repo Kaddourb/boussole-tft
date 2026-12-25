@@ -1,4 +1,4 @@
-"""Boussole TFT 3 : l'économie du jeu, pour que chaque conseil soit faisable.
+"""Boussole TFT : l'économie du jeu, pour que chaque conseil soit faisable.
 
 Les étoiles d'un plateau de fin ne disent pas comment on les a eues. Ici on part des règles (regles.js :
 chances du shop, réserve de chaque unité) et de ce que font les vrais joueurs (niveau où ils relancent,
@@ -141,10 +141,18 @@ class Plans:
             out[L] = max(0, r1 - r0) + x["rolls"].get(L, 0)
         return out
 
-    def plan(self, style, groupes, cibles):
-        """Plan d'une compo : quand monter, où relancer et pour qui. groupes : [(groupe, poids)] de parties semblables"""
+    @staticmethod
+    def joue(x, c):
+        """Ces parties suivent-elles vraiment ce genre de plan ? (relances avant le niveau 8, ou niveau 8 à temps)"""
+        if c:
+            return max((v for L, v in x["rolls"].items() if L <= 7), default=0) >= 10
+        return bool(x["time"].get(8)) and rang(x["time"][8]) <= rang("4-5")
+
+    def plan(self, style, groupes, cibles, strict=True):
+        """Plan d'une compo : quand monter, où relancer et pour qui. groupes : [(groupe, poids)] de parties semblables.
+        strict=False : le style vient d'un guide, on garde les moments de ses vraies parties si elles jouent bien ainsi"""
         c = int(style[-1]) if style.startswith("reroll") else 0
-        l = [(self.g[k], w) for k, w in groupes if k in self.g and self.g[k]["c"] == c]
+        l = [(self.g[k], w) for k, w in groupes if k in self.g and (self.g[k]["c"] == c or not strict and self.joue(self.g[k], c))]
         x, m = self._moyenne(l) if l else self.moy[style], self.moy[style]
         if not x["time"].get(8 if not c else 4 + c):
             x = m

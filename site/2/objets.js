@@ -53,7 +53,6 @@ window.ORDRE = function (IT) {
 window.OBJETS = function ({D, M, etat, esc, src, tile, iimg, court, iname}) {
   const U = D.units, IT = D.items, O = window.ORDRE(IT);
   const COMPO = (l => l.slice(0, 8))(M.COMPOSANTS.filter(k => !M.OUTILS.has(k)));
-  const ARRIVE = {1: 2, 2: 2, 3: 3, 4: 4, 5: 5, 7: 5};
   const img = i => `<img src="${esc(src('i/' + i + '.webp'))}" alt="${esc(iname(i))}" loading="lazy">`;
   const tete = u => `<img class="tq" src="${esc(src('u/' + u + '.webp'))}" alt="${esc(court(u))}" loading="lazy">`;
   // « [[identifiant]] » dans les textes : l'objet avec son image, ou le nom du champion
@@ -65,7 +64,7 @@ window.OBJETS = function ({D, M, etat, esc, src, tile, iimg, court, iname}) {
   function ligne(c, n = 6, titre = 'Objets dans l\'ordre') {
     if (!c.ord) return '';
     const S = etat(), reste = new Set(O.restant(c, S).map(x => x[2])), l = c.ord.seq.slice(0, n);
-    return `<span class="orl"><span class="orh">${titre}</span><span class="ors">${l.map(([i, r], k) => `<span class="oi r-${r}${reste.has(k) ? possible(i, S.comp) ? ' pret' : '' : ' ok'}" data-ti="${esc(i)}" data-oc="${esc(c.id)}" data-ok="${k}"><b>${k + 1}</b>${img(i)}${tete(porte(c, r))}</span>${k < l.length - 1 && c.ord.eg.includes(k) ? '<i class="eg" title="À égalité : fais celui que tes composants donnent">=</i>' : ''}`).join('')}</span></span>`;
+    return `<span class="orl">${titre ? `<span class="orh">${titre}</span>` : ''}<span class="ors">${l.map(([i, r], k) => `<span class="oi r-${r}${reste.has(k) ? possible(i, S.comp) ? ' pret' : '' : ' ok'}" data-ti="${esc(i)}" data-oc="${esc(c.id)}" data-ok="${k}"><b>${k + 1}</b>${img(i)}${tete(porte(c, r))}</span>${k < l.length - 1 && c.ord.eg.includes(k) ? '<i class="eg" title="À égalité : fais celui que tes composants donnent">=</i>' : ''}`).join('')}</span></span>`;
   }
   // au survol d'un objet de l'ordre : pour qui, et pourquoi à ce moment-là
   function bulle(c, i, k) {
@@ -76,30 +75,13 @@ window.OBJETS = function ({D, M, etat, esc, src, tile, iimg, court, iname}) {
     return `<div class="rc">${v[0] === 3 ? `Dans le plan, pour <b>${esc(court(u))}</b>.${p}` : v[0] === 2 ? `Bon aussi sur <b>${esc(court(u))}</b>.${p}` : v[0] === 1 ? `Dépanne${u ? ` sur <b>${esc(court(u))}</b>` : ''} : mieux que garder les composants sur le banc.${p}` : 'À éviter : personne n\'en veut dans cette compo.'}</div>`;
   }
 
-  const NOM = {2: ['Stage 2', 'tes deux premiers objets'], 3: ['Stage 3', 'les deux suivants'], 4: ['Stage 4', 'tu complètes les porteurs'], 5: ['Stage 5 et après', 'les finitions']};
-  function rangee(c, [i, r, ph, pq, part], k, reste, S) {
-    const o = c.ord, u = porte(c, r), t = o.tmp[r], att = t && ph < ARRIVE[U[u].cost];
-    return `<div class="ost${reste.has(k) ? '' : ' ok'}"><b class="osn r-${r}">${k + 1}</b>${iimg(i, 'osi' + (reste.has(k) && possible(i, S.comp) ? ' ok' : ''))}
-      <div class="ostx"><p><b>${esc(iname(i))}</b><span class="osr">${(IT[i].rec || []).map(x => iimg(x)).join('')}</span></p><small>${txt(pq)}</small></div>
-      <span class="osp"><span>${att ? `${tile(t, {alt: ''})}<i>→</i>` : ''}${tile(u, {alt: ''})}</span><small>${att ? `${esc(court(t))}, puis ${esc(court(u))}` : esc(court(u))}</small></span>
-      <span class="osz">${part ? `${part} %` : ''}${o.sim?.[r + '|' + i] >= 1 ? `<small>+${o.sim[r + '|' + i]}</small>` : ''}</span></div>${c.ord.eg.includes(k) ? `<p class="osg">= le suivant vaut autant : fais celui que tes composants donnent</p>` : ''}`;
-  }
-  function etapes(c, S) {
-    const reste = new Set(O.restant(c, S).map(x => x[2])), H = Object.fromEntries(c.ord.h.map(([u, r]) => [r, u]));
-    return [2, 3, 4, 5].map(ph => {
-      const l = c.ord.seq.map((x, k) => [x, k]).filter(([x]) => x[2] === ph); if (!l.length) return '';
-      // le porteur provisoire se vend quand le vrai arrive : ses objets reviennent
-      const v = Object.entries(c.ord.tmp).filter(([r]) => H[r] && ARRIVE[U[H[r]].cost] === ph && c.ord.seq.some(x => x[1] === r && x[2] < ph)).map(([r, t]) => `<p class="osv">Quand <b class="nu" data-tu="${esc(H[r])}">${esc(court(H[r]))}</b> arrive, vends <b class="nu" data-tu="${esc(t)}">${esc(court(t))}</b> pour lui passer ses objets${c.F.has(t) ? ', puis rachète cette unité' : ''}.</p>`).join('');
-      return `<div class="osb"><h5>${NOM[ph][0]} <span>${NOM[ph][1]}</span></h5>${v}${l.map(([x, k]) => rangee(c, x, k, reste, S)).join('')}</div>`;
-    }).join('');
-  }
   /* Deux composants en main : quoi en faire dans cette compo */
-  function grille(c, S) {
+  function grille(c, S = etat()) {
     const fab = {}; for (const i in c.ord.val) { const k = (IT[i]?.rec || []).slice().sort().join('|'); if (k) fab[k] = i; }
     const pos = {}; c.ord.seq.forEach(([i], k) => { if (!(i in pos)) pos[i] = k + 1; });
     return `<table class="grl"><thead><tr><td></td>${COMPO.map(k => `<th class="${S.comp[k] ? 'on' : ''}">${iimg(k)}</th>`).join('')}</tr></thead><tbody>${COMPO.map(a => `<tr><th class="${S.comp[a] ? 'on' : ''}">${iimg(a)}</th>${COMPO.map(b => {
       const i = fab[[a, b].sort().join('|')]; if (!i) return '<td></td>';
-      const v = c.ord.val[i][0]; return `<td><span class="g${v}${possible(i, S.comp) ? ' pret' : ''}" data-ti="${esc(i)}" data-oc="${esc(c.id)}" data-ok="">${img(i)}${v === 3 ? `<b>${pos[i]}</b>` : ''}</span></td>`;
+      const v = c.ord.val[i][0]; return `<td><span class="g${v}${possible(i, S.comp) ? ' pret' : ''}" data-ti="${esc(i)}" data-oc="${esc(c.id)}" data-ok="">${img(i)}${v === 3 && pos[i] ? `<b>${pos[i]}</b>` : ''}</span></td>`;
     }).join('')}</tr>`).join('')}</tbody></table>
     <p class="grk"><span><i class="g3"></i>dans le plan, avec son numéro</span><span><i class="g2"></i>bon aussi</span><span><i class="g1"></i>dépanne</span><span><i class="g0"></i>à éviter</span></p>`;
   }
@@ -111,19 +93,13 @@ window.OBJETS = function ({D, M, etat, esc, src, tile, iimg, court, iname}) {
       <p class="sn">Combats gagnés en plus sur 100, simulés aux niveaux 4 et 5 contre les plateaux les plus joués. C'est la force tout de suite, pas celle de la fin de partie.</p></div>`;
   }
   const composants = (c, n = 8) => (c.ord?.cp || []).slice(0, n);
-  function onglet(c) {
-    const o = c.ord, S = etat();
-    if (!o) return '<p class="sn">Pas encore assez de parties pour conseiller un ordre dans cette compo.</p>';
-    return `<div class="ob2"><div class="osl"><div class="osm"><h4>${esc(o.mot[0])}</h4><p>${txt(o.mot[1])}</p></div><p class="sn osk">À droite, la part des bons joueurs (Diamant et plus) dont ce porteur finit avec l'objet.${o.sim ? ' <b>En vert</b>, les combats gagnés en plus sur 100 au stage 2 avec ce seul objet (simulation).' : ''}</p>${etapes(c, S)}</div>
-      <div class="side">
-        <div><h4>Deux composants en main, tu en fais quoi ?</h4>${grille(c, S)}</div>
-        ${o.un.length ? `<div><h4>Aucun des trois premiers n'est possible ?</h4><div class="sr">${o.un.map(([i, u]) => `<span class="tag it">${iimg(i, 'mi')}${esc(iname(i))} <em class="sp">sur ${esc(court(u))}</em></span>`).join('')}</div><p class="sn">Pose l'un de ceux-là plutôt que garder tes composants : un objet sur le banc ne sauve pas de PV.</p></div>` : ''}
-        ${essais(c)}
-        <div><h4>Au carrousel, dans cet ordre</h4><div class="ocp">${composants(c).map(([k, n, l]) => `<span>${iimg(k, 'mi' + (S.comp[k] ? ' ok' : ''))}<small>×${n}</small></span>`).join('')}</div><p class="sn">Le nombre : combien il en faut pour tout le plan.</p></div>
+  /* Le détail, pour qui veut comprendre : l'ordre lui-même est dans le plan, niveau par niveau */
+  function pourquoi(c) {
+    const o = c.ord; if (!o) return '';
+    return `<div class="ob2"><div class="oqr"><div><h5>Deux composants en main, qu'en faire ?</h5>${grille(c)}</div>${o.qr.map(([q, r]) => `<div><h5>${txt(q)}</h5><p>${txt(r)}</p></div>`).join('')}</div><div class="side">
+        ${o.un.length ? `<div><h4>Rien du plan n'est possible ? Pose plutôt</h4><div class="sr">${o.un.map(([i, u]) => `<span class="tag it">${iimg(i, 'mi')}${esc(iname(i))} <em class="sp">sur ${esc(court(u))}</em></span>`).join('')}</div></div>` : ''}
         ${o.non.length ? `<div><h4>Les pièges</h4>${o.non.map(([i, k, j]) => `<p class="opg">${iimg(i, 'mi')}<span>Pas de <b>${esc(iname(i))}</b> : garde ${txt(`[[${k}]]`)} pour ${txt(`[[${j}]]`)}.</span></p>`).join('')}</div>` : ''}
-      </div></div>
-      <div class="oqr">${o.qr.map(([q, r]) => `<div><h5>${txt(q)}</h5><p>${txt(r)}</p></div>`).join('')}</div>
-      ${o.src ? `<p class="sn">${esc(o.src)}</p>` : ''}`;
+        ${essais(c)}</div></div>`;
   }
   /* Ce qui vaut pour toutes les compos. Chiffres : combats simulés aux niveaux 4 à 7 sur 28 compos, le 25 décembre 2026 */
   function memo() {
@@ -136,5 +112,5 @@ window.OBJETS = function ({D, M, etat, esc, src, tile, iimg, court, iname}) {
       <li><b>Un seul par équipe suffit</b>, l'effet ne se cumule pas sur une même cible : la brûlure (${l('Morellonomicon', 'RedBuff', 'SunfireCape')}), l'armure en moins (${l('LastWhisper', 'Evenshroud')}), la résistance magique en moins (${l('VoidStaff', 'IonicSpark')}).</li>
       <li><b>Finis un porteur avant d'en commencer un autre</b>, sauf pour un objet de tank : trois objets sur un seul carry valent mieux qu'un sur trois.</li></ul></div>`;
   }
-  return {ligne, onglet, bulle, composants, memo};
+  return {ligne, grille, pourquoi, bulle, composants, memo};
 };

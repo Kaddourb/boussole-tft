@@ -753,7 +753,7 @@
     }
 
     return {K, KE, EMB, EM, OUTILS, structure, construire, equipiers, gainPorteur, attrait, vus, listeDe, carrysDe, lotsDe, ajoute, impact, planEmblemes, profitent, ensemble, porteurs, C, BASE, P, Q, note, stats, evaluer, classer, options, etat, visible, memeFamille, plateau, victoires, meilleur, achats, chance,
-      deblocages, objets, porteur, pivots, ouvertures, preuve, sert, confiance, augment, indiceUnite, ptsAugment, ROLE_W, COMPOSANTS, MOMENT, COUT_MAX, O,
+      deblocages, objets, porteur, releve, pivots, ouvertures, preuve, sert, confiance, augment, indiceUnite, ptsAugment, ROLE_W, COMPOSANTS, MOMENT, COUT_MAX, O,
       _profil(cid, e45) { for (const c of C) if (c.cid === cid) { c.e45 = e45; profil(c); } }};
   };
 })(typeof window !== 'undefined' ? window : globalThis);
