@@ -3,7 +3,8 @@
 À lancer sur le PC après avoir modifié une Boussole :  python outils/importer.py
 Les dossiers d'origine sont seulement lus. Différences avec la version locale :
 pas de bouton de mise à jour, pas de textes de guides recopiés (un lien suffit),
-pas de référencement par les moteurs de recherche. La version 1 du site a en plus
+pas de référencement par les moteurs de recherche, et un sélecteur de version dans
+l'en-tête (site/versions.css et versions.js). La version 1 du site a en plus
 la copie du code d'équipe, reprise de la version 2. Le calcul de la version 3
 utilise tous les cœurs du robot, et démarre ses processus comme sous Windows.
 """
@@ -27,6 +28,9 @@ SCRIPTS = {"1": ["mettre_a_jour.py"], "2": ["mettre_a_jour.py", "analyse.py", "o
 
 RIOT = ("<p>Projet de fan, gratuit et sans publicité. Boussole TFT n'est ni approuvé ni sponsorisé par Riot Games, "
         "et ne reflète pas ses opinions. Teamfight Tactics et ses images appartiennent à Riot Games, Inc.</p>")
+# ce que fait chaque version, en une ligne : le sélecteur en haut des pages (l'accueil, site/index.html, reprend ces textes)
+CHOIX = {"3": "Ses propres compos, calculées sur de vraies parties",
+         "2": "Les compos connues de MetaTFT et TFTAcademy"}
 ERREUR = "Les données n'ont pas pu être chargées. Recharge la page dans un moment."
 
 
@@ -62,11 +66,21 @@ def remplacer(s, motif, par, regex=False):
     return re.sub(motif, lambda _: par, s, count=1, flags=re.S) if regex else s.replace(motif, par)
 
 
+def selecteur(v):
+    l = [f'<a data-v="{x}" {etat}><b>Version {x}</b><span>{t}</span></a>' for x, t in CHOIX.items()
+         for etat in ['aria-current="page"' if x == v else f'href="../{x}/"']]
+    return "\n      ".join([f'<nav class="vrs" data-v="{v}" aria-label="Version du site">', *l]) + "\n    </nav>"
+
+
 def page(s, v):
-    lien, texte = ("../", "Autres versions") if v == "3" else ("../3/", "Voir la version 3")
     s = remplacer(s, "<title>", '<meta name="robots" content="noindex, nofollow">\n<title>')
-    s = remplacer(s, r'<div class="majw">.*?</div>',
-                  f'<div class="majw"><a class="majb" href="{lien}" style="text-decoration:none">{texte}</a></div>', True)
+    s = remplacer(s, r'<div class="majw">.*?</div>', selecteur(v) if v in CHOIX else
+                  '<div class="majw"><a class="majb" href="../3/" style="text-decoration:none">Voir la version 3</a></div>', True)
+    if v in CHOIX:
+        s = remplacer(s, rf'<h1>Boussole TFT <b>{v}</b></h1>\s*<p class="sub" id="sub"></p>',
+                      '<div class="ttl">\n      <h1><a href="../" title="Accueil">Boussole TFT</a></h1>\n      <p class="sub" id="sub"></p>\n    </div>', True)
+        s = remplacer(s, '<link rel="stylesheet" href="fiche.css">', '<link rel="stylesheet" href="fiche.css">\n<link rel="stylesheet" href="../versions.css">')
+        s = remplacer(s, '<script src="app.js"></script>', '<script src="app.js"></script>\n<script src="../versions.js"></script>')
     s = remplacer(s, r'(?<=id="err" hidden>)[^<]*', ERREUR, True)
     s = remplacer(s, r"<p>Rien ne lit le jeu.*?</p>",
                   "<p>Rien ne lit le jeu : tu entres tes infos toi-même. Elles restent dans ton navigateur.</p>\n  "

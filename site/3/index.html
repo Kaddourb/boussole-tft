@@ -11,13 +11,19 @@
 <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="fiche.css">
+<link rel="stylesheet" href="../versions.css">
 </head>
 <body>
 <header>
   <div class="hd">
-    <h1>Boussole TFT <b>3</b></h1>
-    <p class="sub" id="sub"></p>
-    <div class="majw"><a class="majb" href="../" style="text-decoration:none">Autres versions</a></div>
+    <div class="ttl">
+      <h1><a href="../" title="Accueil">Boussole TFT</a></h1>
+      <p class="sub" id="sub"></p>
+    </div>
+    <nav class="vrs" data-v="3" aria-label="Version du site">
+      <a data-v="3" aria-current="page"><b>Version 3</b><span>Ses propres compos, calculées sur de vraies parties</span></a>
+      <a data-v="2" href="../2/"><b>Version 2</b><span>Les compos connues de MetaTFT et TFTAcademy</span></a>
+    </nav>
     <div class="ctl">
       <span class="cl" id="stl">Stage</span>
       <div class="seg" id="stage" role="group" aria-labelledby="stl">
@@ -126,5 +132,6 @@
 <script src="moteur.js"></script>
 <script src="onglets.js"></script>
 <script src="app.js"></script>
+<script src="../versions.js"></script>
 </body>
 </html>
